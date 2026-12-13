@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Data: download with the notebooks, never commit large raw files
+data/raw/*
+!data/raw/.gitkeep
+data/processed/
+*.zip
+
+# Rig recordings are small and part of the project: keep data/rig/*.csv
+# Trained models above 5 MB should go to a release, not git
+models/*.pkl
+models/*.joblib
+!models/.gitkeep
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Secrets (Telegram bot token, Kaggle key)
+.env
+kaggle.json

@@ -1,0 +1,70 @@
+# Motor Predictive Maintenance
+
+AI system that watches a DC motor through vibration and current sensors, **diagnoses what is wrong**, gives a **health score**, **explains why**, and **slows the motor down by itself** when the risk is critical. Trained on public industrial data, then tested live on an Arduino rig.
+
+> AI Foundations project, 4th year Computer Science, 2026-2027. Topic 5: anomaly detection in sensor data.
+
+## Goal
+
+> Work in progress: built step by step over 14 days. The table below is the target, not what exists yet.
+
+| Planned capability | Technique | Course chapter |
+| --- | --- | --- |
+| Fault diagnosis (normal, imbalance, loose mount, friction, overload) | Decision Tree, KNN, Logistic Regression / Naive Bayes (+ Random Forest reference) | Ch. 5 classification |
+| Health score 0-100 % and speed command | Mamdani fuzzy inference (scikit-fuzzy) | Ch. 3 fuzzy logic |
+| Explanation of the diagnosis | Expert system with forward chaining | Ch. 2 knowledge-based systems |
+| Unknown-fault detection | K-Means "normal" profile, distance to centroid | Ch. 5 clustering |
+| Time to failure | Regression on time-to-failure labels | Ch. 5 regression |
+| On-device inference | Decision Tree exported to C with micromlgen | Edge AI |
+
+## Architecture
+
+```
+MPU6050 + ACS712 ──> Arduino Uno ──USB serial──> Python (laptop)
+                        │  PWM                      ├─ features (RMS, FFT, crest, current)
+                        ▼                           ├─ classifier ─┐
+                      L298N ──> DC motor            ├─ fuzzy health ├─> Streamlit dashboard
+                        ▲                           ├─ expert system┘
+                        └──── speed command ────────┘
+```
+
+## Repository layout
+
+```
+src/pdm/            Python package (modules added as we build them)
+notebooks/          Colab notebooks: EDA + cleaning, models, fuzzy + expert, rig data
+firmware/           Arduino sketch (500 Hz acquisition, PWM commands)
+dashboard/          Streamlit live dashboard
+data/               raw/ (public, not committed) and rig/ (our recordings)
+docs/               wiring and report material
+tests/              pytest suite, run by GitHub Actions
+```
+
+## Quick start
+
+**Notebooks (Google Colab):** notebooks go in `notebooks/`; each will have an *Open in Colab* button.
+
+**Local environment:**
+
+```bash
+git clone https://github.com/yassinebaoueb/motor-predictive-maintenance.git
+cd motor-predictive-maintenance
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+pip install -e .
+pytest -q
+```
+
+## Hardware (about 70-90 TND, bought in Tunisia)
+
+Arduino Uno, MPU6050 (GY-521), ACS712 5A, L298N, 3-12 V DC motor (280), 12 V 2 A adapter, small propeller or disc, base plate. Wiring: [docs/wiring.md](docs/wiring.md).
+
+## Datasets
+
+See [data/README.md](data/README.md).
+
+## Limitations
+
+- The public datasets are partly simulated; rig faults are induced on purpose (coin, loose screws, felt).
+- A small motor does not wear out in two weeks, so time-to-failure is learned from the public data and shown on the rig as a health trend.
