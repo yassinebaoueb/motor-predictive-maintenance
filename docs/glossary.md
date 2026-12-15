@@ -39,3 +39,9 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | Rolling mean (moving average) | The mean of the last N points, recomputed at every step; smooths noise to show the trend. |
 | DatetimeIndex | Using a datetime column as the row index so pandas can slice and plot by time. |
 | Edge effect | Missing context for events near the start or end of the data (e.g. no history before the first failure). |
+| Event window | A fixed slice of time around an event, e.g. the 48 h before each failure. |
+| Aligning on the event | Measuring time relative to the event (hours before failure) so many events can be averaged together. |
+| Baseline | The normal level of a signal, used as the reference to spot deviations. |
+| z-score | (value − mean) / std: how many standard deviations a value is from normal; makes different units comparable. |
+| Heatmap | A coloured table where the colour shows the size of each value. |
+| Multi-class classification | Predicting one label among more than two classes (none, comp1, comp2, comp3, comp4). |
