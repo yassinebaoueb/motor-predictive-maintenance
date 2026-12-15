@@ -10,12 +10,26 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | requirements.txt | The list of Python libraries the project needs; `pip install -r requirements.txt` installs them all. |
 | CI (Continuous Integration) | A robot (GitHub Actions) that runs the tests on every push, so broken code is caught immediately. |
 | Test (pytest) | A small piece of code that checks another piece of code gives the expected result. |
-| Linter (ruff) | A tool that reads code and flags style problems and likely bugs without running it. |
-Add-Content docs/glossary.md @"
+| Linter (ruff) | A tool that reads code and flags style problems and likely bugs without running it. 
 | Smart App Control | A Windows security feature that blocks unsigned .exe files, such as pip.exe or pytest.exe from a venv. |
 | python -m | Runs a tool through python.exe (python -m pip, python -m pytest), which avoids the Smart App Control block and always uses the active venv. |
 | Wheel (.whl) | A pre-built package that pip installs directly; its name says which Python and OS it is for (cp314-win_amd64). |
 | Branch | A parallel copy of the project where you work safely before merging into main. |
 | Pull Request (PR) | A request to merge a branch into main, where CI runs and someone reviews the changes. |
-| Interpreter | The Python program that runs your code; the editor must point to the one inside .venv. |
-"@
+| Interpreter | The Python program that runs your code; the editor must point to the one inside .venv.
+| EDA (Exploratory Data Analysis) | Looking at the data with checks and plots before building any model, to understand it and find problems. |
+| Feature | A column used as input to a model (volt, rotate, age...). |
+| Sample (row, observation) | One line of a table; one measurement or one event. |
+| Target (label) | The column the model must predict, e.g. failure or no failure. |
+| Health check | First EDA step: shape, types, missing values, duplicates, date ranges. |
+| Class imbalance | When one class is much rarer than the others (failures are <0.1% of hours), so accuracy becomes misleading. |
+| Distribution | How the values of a column are spread: where they sit and how often each value appears. |
+| Histogram | A bar plot that counts how many values fall in each interval (bin) of a numeric column. |
+| Normal distribution | The symmetric bell-shaped distribution; most values near the mean, few far away. |
+| Skewness | A measure of asymmetry: 0 = symmetric, >0 = longer right tail, <0 = longer left tail; within ±0.5 is roughly symmetric. |
+| Quartile (Q1, Q3) | The values below which 25% (Q1) and 75% (Q3) of the data fall. |
+| IQR (Interquartile range) | Q3 − Q1, the width of the middle 50% of the data. |
+| Outlier | A value far from the rest; by the IQR rule, below Q1 − 1.5×IQR or above Q3 + 1.5×IQR. |
+| Boxplot | A plot showing median, quartiles, whiskers and outliers of a numeric column. |
+| Countplot | A bar chart of how many rows each category has. |
+| Scaling | Putting features on similar ranges (e.g. StandardScaler) so big-valued features don't dominate distance-based models like KNN and K-Means. |
