@@ -33,3 +33,9 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | Boxplot | A plot showing median, quartiles, whiskers and outliers of a numeric column. |
 | Countplot | A bar chart of how many rows each category has. |
 | Scaling | Putting features on similar ranges (e.g. StandardScaler) so big-valued features don't dominate distance-based models like KNN and K-Means. |
+| Time series | Data indexed by time where the order matters (one reading per machine per hour). |
+| Noise | Small random variation from one point to the next that carries no information. |
+| Trend | A slower, lasting change in a signal (e.g. pressure rising over two days). |
+| Rolling mean (moving average) | The mean of the last N points, recomputed at every step; smooths noise to show the trend. |
+| DatetimeIndex | Using a datetime column as the row index so pandas can slice and plot by time. |
+| Edge effect | Missing context for events near the start or end of the data (e.g. no history before the first failure). |
