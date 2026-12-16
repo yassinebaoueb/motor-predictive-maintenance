@@ -51,3 +51,11 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | Crosstab (contingency table) | Counts of every combination of two categorical variables. |
 | Correlation ≠ causation | Two variables moving together does not prove that one causes the other. |
 | Feature engineering | Building new input columns from raw data (rolling means, counts, time since an event) to help the model. |
+| Rolling window feature | A statistic (mean, std, count) over the last N hours, computed per machine. |
+| Rolling standard deviation | How unstable a signal was inside the window. |
+| One-hot encoding | Turning a category into one 0/1 column per value (get_dummies). |
+| Data leakage | Using information from the future in a feature, which makes test results look better than reality. |
+| merge_asof | A nearest-in-time merge: for each row, the closest earlier or later event of the same key. |
+| Label (target) | The value the model must predict; here the component that fails in the next 24 h, or none. |
+| Prediction horizon | How far ahead the model predicts (24 h here). |
+| Parquet | A compressed table file format that keeps column types; faster and smaller than CSV. |
