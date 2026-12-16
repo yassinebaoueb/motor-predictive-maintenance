@@ -73,3 +73,12 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | Macro F1 | The average F1 over all classes, each class counting equally. |
 | Confusion matrix | Table of true class versus predicted class; the diagonal holds the correct answers. |
 | Feature importance | How much each feature helped a tree make its decisions. |
+| KNN (K-Nearest Neighbours) | Predicts the majority label of the K most similar training rows. |
+| Logistic Regression | Weights each feature into a score per class and turns scores into probabilities; straight-line boundaries. |
+| StandardScaler | Rescales each feature to mean 0 and standard deviation 1. |
+| Pipeline | Chains preprocessing and model so preprocessing learns only from training data. |
+| Undersampling | Keeping all rows of the rare classes and only a random sample of the frequent class. |
+| Inference time | How long a trained model takes to make predictions. |
+| Ensemble | A model made of many models whose predictions are combined. |
+| Bagging | Training many models on random samples of the data and taking a vote (Random Forest). |
+| Boosting | Training models one after another, each correcting the errors of the previous ones (gradient boosting). |
