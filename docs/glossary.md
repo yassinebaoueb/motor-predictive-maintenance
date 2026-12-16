@@ -45,3 +45,9 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | z-score | (value − mean) / std: how many standard deviations a value is from normal; makes different units comparable. |
 | Heatmap | A coloured table where the colour shows the size of each value. |
 | Multi-class classification | Predicting one label among more than two classes (none, comp1, comp2, comp3, comp4). |
+| Correlation (Pearson r) | A number from −1 to +1 measuring how much two numeric variables move together in a straight line; 0 = no linear link. |
+| Correlation matrix | Table of the correlation of every pair of columns, often drawn as a heatmap. |
+| Multicollinearity | Two or more features strongly correlated with each other, so they carry the same information. |
+| Crosstab (contingency table) | Counts of every combination of two categorical variables. |
+| Correlation ≠ causation | Two variables moving together does not prove that one causes the other. |
+| Feature engineering | Building new input columns from raw data (rolling means, counts, time since an event) to help the model. |
