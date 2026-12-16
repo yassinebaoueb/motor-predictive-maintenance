@@ -59,3 +59,17 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | Label (target) | The value the model must predict; here the component that fails in the next 24 h, or none. |
 | Prediction horizon | How far ahead the model predicts (24 h here). |
 | Parquet | A compressed table file format that keeps column types; faster and smaller than CSV. |
+| Train / test split | Learning on one part of the data and grading the model on another part it has never seen. |
+| Time-based split | Training on the past and testing on the future; required for time series. |
+| Gap | Rows dropped between train and test so that train labels do not look into the test period. |
+| Baseline | The simplest possible model (e.g. always predict the most frequent class); any real model must beat it. |
+| Decision Tree | A model that learns a sequence of yes/no questions on the features, choosing each question to make the groups as pure as possible. |
+| max_depth | The maximum number of questions in a row in a tree; too deep leads to overfitting. |
+| Overfitting | When a model memorises the training data and performs badly on new data. |
+| class_weight="balanced" | Makes errors on rare classes cost more during training. |
+| Precision | Of the alarms raised for a class, the share that were correct. |
+| Recall | Of the real cases of a class, the share the model caught. |
+| F1 score | The harmonic mean of precision and recall. |
+| Macro F1 | The average F1 over all classes, each class counting equally. |
+| Confusion matrix | Table of true class versus predicted class; the diagonal holds the correct answers. |
+| Feature importance | How much each feature helped a tree make its decisions. |
