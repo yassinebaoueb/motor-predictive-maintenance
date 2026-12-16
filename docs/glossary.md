@@ -82,3 +82,9 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | Ensemble | A model made of many models whose predictions are combined. |
 | Bagging | Training many models on random samples of the data and taking a vote (Random Forest). |
 | Boosting | Training models one after another, each correcting the errors of the previous ones (gradient boosting). |
+| Validation set | Data used to compare and tune models; never used for the final score. |
+| Hyperparameter | A setting chosen before training (e.g. max_depth), not learned by the model. |
+| Grid search | Trying every combination of hyperparameter values and keeping the best one. |
+| min_samples_leaf | Smallest number of rows allowed in a final leaf of a tree. |
+| n_estimators | Number of trees in a forest or boosting model. |
+| Learning rate | How much each new boosting tree corrects the previous ones. |
