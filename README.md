@@ -31,7 +31,9 @@ MPU6050 + ACS712 ──> Arduino Uno ──USB serial──> Python (laptop)
 ## Repository layout
 
 ```
-src/pdm/            Python package (modules added as we build them)
+src/pdm/            Python package: data, features, split, models, evaluate, train, predict
+params.yaml         every setting of the training pipeline
+models/             trained model (model.joblib, not committed) and metrics.json
 notebooks/          Colab notebooks: EDA + cleaning, models, fuzzy + expert, rig data
 firmware/           Arduino sketch (500 Hz acquisition, PWM commands)
 dashboard/          Streamlit live dashboard
@@ -55,6 +57,15 @@ pip install -r requirements-dev.txt
 pip install -e .
 pytest -q
 ```
+
+**Train the model (local):**
+
+```bash
+python -m pdm.train                     # download data, build features, train, evaluate, save
+python -m pdm.train --rebuild-features  # recompute the feature table after changing features
+```
+
+Settings (split dates, model, hyperparameters) live in `params.yaml`. Results go to `models/metrics.json`.
 
 ## Hardware (about 70-90 TND, bought in Tunisia)
 
