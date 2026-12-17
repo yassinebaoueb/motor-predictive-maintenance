@@ -23,7 +23,8 @@ model:
   params:
     n_estimators: 20
     max_depth: 20
-    class_weight: balanced
+    # null: the undersampled train set is already balanced enough; 'balanced' over-weights failures in scikit-learn >= 1.9 (bootstrap draws by weight). Chosen on validation.
+    class_weight: null
     n_jobs: -1
     random_state: 42
 
