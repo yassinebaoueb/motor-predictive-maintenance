@@ -73,6 +73,7 @@ Settings (split dates, model, hyperparameters) live in `params.yaml`. Results go
 
 ```bash
 python -m pdm.monitor -n 3   # the 3 riskiest test hours: prediction, fuzzy health, speed, expert explanation
+python -m pdm.analysis       # PCA: variance kept, what each component is, failure hours vs normal
 ```
 
 **Dashboard (Streamlit):**
@@ -89,7 +90,8 @@ Needs a trained model (`python -m pdm.train`). It shows only the test period, ho
   prediction, expert check and the ground truth (what really failed within 24 h).
 - **Machine:** health gauge, speed, failure probability, sensor drift (z-scores), the actions and
   the rules that fired, and 7 days of failure probability and sensor history with the normal band.
-- **Analytics:** validation and test scores, scores per class, confusion matrix and feature importance.
+- **Analytics:** validation and test scores, scores per class, confusion matrix, feature importance,
+  and a PCA section (scree plot, what each component is made of, failure hours vs normal hours).
 
 Use another settings file with `PDM_PARAMS=path/to/params.yaml streamlit run dashboard/app.py`.
 

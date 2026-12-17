@@ -117,3 +117,7 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | Replay | Playing recorded data back in order, hour by hour, as if it were arriving live. |
 | Fragment (st.fragment) | Part of a Streamlit page that reruns on its own timer without reloading the whole page. |
 | Confusion matrix | Table of true class (rows) against predicted class (columns); the diagonal holds the correct predictions. |
+| PCA (principal component analysis) | Finds new axes, mixes of the original features, ordered by how much of the data's spread they keep. |
+| Explained variance | Share of the data's total spread kept by one principal component. |
+| Scree plot | Bar chart of the explained variance per component, used to choose how many components to keep. |
+| Loading | Weight of one original feature in one principal component; large weights tell what the component means. |
