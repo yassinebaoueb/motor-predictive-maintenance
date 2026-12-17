@@ -1,0 +1,33 @@
+# Every setting of the training pipeline lives here.
+# Change a value, run `python -m pdm.train`, and the new run is fully described by this file.
+
+data:
+  raw_dir: data/raw
+  features_path: data/processed/features.parquet
+
+features:
+  windows: [3, 24]
+  horizon_hours: 24
+
+split:
+  val_start: "2015-07-01"
+  test_start: "2015-09-01"
+  gap_hours: 24
+
+undersample:
+  n_none: 50000
+  seed: 42
+
+model:
+  name: random_forest
+  params:
+    n_estimators: 20
+    max_depth: 20
+    # null: the undersampled train set is already balanced enough; 'balanced' over-weights failures in scikit-learn >= 1.9 (bootstrap draws by weight). Chosen on validation.
+    class_weight: null
+    n_jobs: -1
+    random_state: 42
+
+output:
+  model_path: models/model.joblib
+  metrics_path: models/metrics.json

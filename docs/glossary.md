@@ -88,3 +88,13 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | min_samples_leaf | Smallest number of rows allowed in a final leaf of a tree. |
 | n_estimators | Number of trees in a forest or boosting model. |
 | Learning rate | How much each new boosting tree corrects the previous ones. |
+| Module | A .py file whose functions can be imported elsewhere (from pdm.features import build_features). |
+| Package | A folder of modules with an __init__.py (src/pdm/), installed with pip install -e . |
+| Unit test | A small test that runs one function on tiny fake data and checks the answer with assert. |
+| End-to-end test | A test that runs the whole pipeline (data to saved model) on a small fake dataset. |
+| Pipeline (training) | The fixed chain of steps raw data, features, split, train, evaluate, save, run with one command. |
+| Configuration file (params.yaml) | A file holding every setting, so a run can be changed and reproduced without editing code. |
+| Model registry | A dictionary from a model name to the code that builds it, so the model is chosen in the config. |
+| Serialization (joblib) | Saving a trained Python object to a file so another program can load and use it. |
+| CLI (command-line interface) | Running a program from the terminal with options, like python -m pdm.train --rebuild-features. |
+| Caching | Saving a slow intermediate result (the feature table) to reuse it instead of recomputing. |
