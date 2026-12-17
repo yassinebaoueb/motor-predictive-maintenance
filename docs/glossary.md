@@ -138,3 +138,14 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | 1x, 2x (orders) | Multiples of the running speed: 1x = once per revolution, 2x = twice per revolution. |
 | Imbalance / misalignment / looseness | Classic motor faults that raise 1x, 2x, and many harmonics respectively. |
 | Adjusted Rand index | Agreement between two groupings, 1 = identical, 0 = no better than random. |
+| Edge AI | Running the model on the device itself (here the ESP32), with no PC or internet. |
+| ESP32 | Low-cost microcontroller with Wi-Fi, 520 KB of RAM and a floating-point unit. |
+| Wokwi | Online simulator for Arduino/ESP32 circuits: runs the real firmware without hardware. |
+| PWM (pulse-width modulation) | Switching a supply on and off fast; the on-time share (duty cycle) sets the motor speed. |
+| Firmware | The program that runs on a microcontroller. |
+| Code generation (model export) | Turning a trained model into source code, here the tree into C if/else. |
+| Closed loop | The output (speed command) changes what is measured next (vibration), which changes the output. |
+| Latch | A state that stays on until someone resets it, like the motor stop. |
+| Order tracking | Measuring vibration in multiples of the running speed (orders) instead of fixed Hz, so bands follow the motor when it slows down. |
+| Commutator ripple | Small current pulses of a brushed DC motor, one per commutator segment: their frequency gives the speed without a sensor. |
+| Hysteresis (hold time) | Waiting before reversing a decision, to avoid switching back and forth. |
