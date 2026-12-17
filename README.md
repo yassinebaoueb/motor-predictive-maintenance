@@ -1,6 +1,6 @@
 # Motor Predictive Maintenance
 
-AI system that watches a DC motor through vibration and current sensors, **diagnoses what is wrong**, gives a **health score**, **explains why**, and **slows the motor down by itself** when the risk is critical. Trained on public industrial data, then tested live on an Arduino rig.
+AI system that watches a DC motor through vibration and current sensors, **diagnoses what is wrong**, gives a **health score**, **explains why**, and **slows the motor down by itself** when the risk is critical. Trained on public industrial data, then run on an ESP32 (Wokwi simulator, real rig optional).
 
 > AI Foundations project, 4th year Computer Science, 2026-2027. Topic 5: anomaly detection in sensor data.
 
@@ -15,17 +15,18 @@ AI system that watches a DC motor through vibration and current sensors, **diagn
 | Explanation of the diagnosis | Expert system with forward chaining | Ch. 2 knowledge-based systems |
 | Unknown-fault detection | K-Means "normal" profile, distance to centroid | Ch. 5 clustering |
 | Time to failure | Regression on time-to-failure labels | Ch. 5 regression |
-| On-device inference | Decision Tree exported to C with micromlgen | Edge AI |
+| On-device inference | Decision Tree exported to C by `pdm.export_c` (13 nodes, plain if/else) | Edge AI |
 
 ## Architecture
 
 ```
-MPU6050 + ACS712 ──> Arduino Uno ──USB serial──> Python (laptop)
-                        │  PWM                      ├─ features (RMS, FFT, crest, current)
-                        ▼                           ├─ classifier ─┐
-                      L298N ──> DC motor            ├─ fuzzy health ├─> Streamlit dashboard
-                        ▲                           ├─ expert system┘
-                        └──── speed command ────────┘
+MPU6050 + ACS712 ──> ESP32 (on the board, every second)
+                       ├─ features: RMS, crest, kurtosis, FFT bands, current
+                       ├─ Decision Tree (model.h, exported from Python)
+                       ├─ fuzzy health + speed
+                       └─ PWM ──> L298N ──> DC motor   (slow down / stop by itself)
+
+Azure fleet data ──> Python: Random Forest, fuzzy health, expert system, K-Means ──> Streamlit dashboard
 ```
 
 ## Repository layout
@@ -37,7 +38,7 @@ src/pdm/            Python package: data, features, split, models, evaluate, tra
 params.yaml         every setting of the training pipeline
 models/             trained model (model.joblib, not committed) and metrics.json
 notebooks/          Colab notebooks: EDA + cleaning, models, fuzzy + expert, rig data
-firmware/           Arduino sketch (500 Hz acquisition, PWM commands)
+firmware/esp32_pdm/ ESP32 sketch + portable C core + Wokwi circuit (see its README)
 dashboard/          Streamlit live dashboard
 data/               raw/ (public, not committed) and rig/ (our recordings)
 docs/               wiring and report material
@@ -76,6 +77,7 @@ python -m pdm.monitor -n 3   # the 3 riskiest test hours: prediction, fuzzy heal
 python -m pdm.analysis       # PCA: variance kept, what each component is, failure hours vs normal
 python -m pdm.anomaly        # K-Means without labels: clusters found, failures caught vs Random Forest
 python -m pdm.rig_models     # simulated motor rig: Decision Tree for the ESP32, Random Forest, K-Means
+python -m pdm.export_c       # write the tree to firmware/esp32_pdm/model.h for the ESP32
 ```
 
 **Dashboard (Streamlit):**
@@ -101,7 +103,7 @@ Use another settings file with `PDM_PARAMS=path/to/params.yaml streamlit run das
 
 ## Hardware (about 70-90 TND, bought in Tunisia)
 
-Arduino Uno, MPU6050 (GY-521), ACS712 5A, L298N, 3-12 V DC motor (280), 12 V 2 A adapter, small propeller or disc, base plate. Wiring: [docs/wiring.md](docs/wiring.md).
+Optional: everything runs in the Wokwi simulator. For a real rig: ESP32 DevKit, MPU6050 (GY-521), ACS712 5A, L298N, 3-12 V DC motor (280), 12 V 2 A adapter, small propeller or disc, base plate. Wiring: [docs/wiring.md](docs/wiring.md). How to run the firmware: [firmware/esp32_pdm/README.md](firmware/esp32_pdm/README.md).
 
 ## Datasets
 

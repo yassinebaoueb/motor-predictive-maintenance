@@ -15,7 +15,7 @@ def test_every_state_gives_one_second_of_both_signals():
         w = simulate_window(state, rng)
         assert w["vib"].shape == w["cur"].shape == (N,)
         assert abs(w["vib"].mean()) < 1e-9  # accelerometer is AC-coupled
-        assert 1000 < w["rpm"] < 1800
+        assert 350 < w["rpm"] < 1800  # 35-100 % of 1,200-1,800 rpm
     with pytest.raises(ValueError):
         simulate_window("broken", rng)
 
@@ -23,14 +23,16 @@ def test_every_state_gives_one_second_of_both_signals():
 def test_features_of_a_pure_sine_match_the_theory():
     t = np.arange(N) / FS
     amp, hz = 0.5, 25.0  # 25 Hz = 1,500 rpm
-    f = window_features(amp * np.sin(2 * np.pi * hz * t), np.full(N, 1.2))
+    cur = 1.2 + 0.05 * np.sin(2 * np.pi * 7 * hz * t)  # commutator ripple: 7 per revolution
+    f = window_features(amp * np.sin(2 * np.pi * hz * t), cur)
     assert f["vib_rms"] == pytest.approx(amp / np.sqrt(2), rel=1e-3)
     assert f["vib_crest"] == pytest.approx(np.sqrt(2), rel=1e-2)
     assert f["vib_kurtosis"] == pytest.approx(1.5, rel=1e-2)
     assert f["band_1x"] == pytest.approx(amp / np.sqrt(2), rel=0.05)
     assert f["band_2x"] < 0.01 and f["band_high"] < 0.01
-    assert f["speed_rpm"] == pytest.approx(1500, abs=60)
-    assert f["cur_mean"] == pytest.approx(1.2) and f["cur_ripple"] == pytest.approx(0)
+    assert f["speed_rpm"] == pytest.approx(1500, abs=9)  # resolution: 1 Hz / 7 = 8.6 rpm
+    assert f["cur_mean"] == pytest.approx(1.2)
+    assert f["cur_ripple"] == pytest.approx(0.05 / np.sqrt(2), rel=1e-2)
     assert set(f) == set(RIG_FEATURES)
 
 
@@ -47,6 +49,16 @@ def test_each_fault_shows_its_textbook_signature():
     assert loose["band_sub"] > 3 * normal["band_sub"] and loose["band_3x"] > 3 * normal["band_3x"]
     assert _features("friction")["band_high"] > 3 * normal["band_high"]
     assert _features("overload")["cur_mean"] > 1.5 * normal["cur_mean"]
+
+
+def test_speed_and_bands_follow_the_motor_when_it_slows_down():
+    """Order tracking: a misalignment stays a 2x signature at half speed (with fixed Hz bands its
+    2x would fall where an imbalance's 1x is at full speed)."""
+    for sf in (0.4, 0.6, 1.0):
+        w = simulate_window("misalignment", np.random.default_rng(3), severity=1.0, speed_factor=sf)
+        f = window_features(w["vib"], w["cur"])
+        assert f["speed_rpm"] == pytest.approx(w["rpm"], abs=15), sf
+        assert f["band_2x"] > 2 * f["band_1x"], sf
 
 
 def test_dataset_is_balanced_and_reproducible():

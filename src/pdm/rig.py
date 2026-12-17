@@ -16,8 +16,12 @@ the normal state, so the classes are not trivially separable. The signals are SI
 everything learned here must be checked again on real recordings before any real use.
 
 A window is 1,024 samples at 1,024 Hz (1 s, 1 Hz FFT resolution), small enough for the ESP32.
-The features use fixed frequency bands, so the board needs no speed sensor: at 1,200-1,800 rpm the
-running speed (20-30 Hz) always falls in the "1x" band.
+
+The board slows the motor down by itself (35-100 % of full speed), so the frequency bands follow the
+speed (order tracking): 1x is "once per revolution" whatever the rpm. The speed comes from the
+current, with no speed sensor: a DC motor's current ripples once per commutator segment (7 per
+turn), so ripple frequency / 7 = revolutions per second. With fixed bands in Hz, a misalignment
+(2x) at half speed would land where an imbalance (1x) sits at full speed, and be misread.
 """
 
 import numpy as np
@@ -27,21 +31,28 @@ FS = 1024          # sampling rate (Hz)
 N = 1024           # samples per window (1 s)
 STATES = ["normal", "imbalance", "misalignment", "looseness", "friction", "overload"]
 
-# (low, high) in Hz. 1x = 20-30 Hz, 2x = 40-60 Hz, 3x = 60-90 Hz at 1,200-1,800 rpm.
-BANDS = {"sub": (5, 15), "1x": (15, 35), "2x": (35, 65), "3x": (65, 100), "mid": (100, 200),
-         "high": (200, 500)}
+COMMUTATOR_SEGMENTS = 7     # current ripples 7 times per revolution
+RIPPLE_SEARCH_HZ = (40, 260)  # where to look for the ripple: 7 x (6-37 Hz) covers 360-2,200 rpm
+SPEED_RANGE = (0.35, 1.0)     # simulated speed command, share of full speed
+
+# (unit, low, high): "order" = multiple of the running speed, "hz" = fixed frequency
+BANDS = {"sub": ("order", 0.3, 0.7), "1x": ("order", 0.8, 1.2), "2x": ("order", 1.8, 2.2),
+         "3x": ("order", 2.8, 3.2), "mid": ("order", 3.5, 6.5), "high": ("hz", 200, 500)}
 VIB_FEATURES = ["vib_rms", "vib_peak", "vib_crest", "vib_kurtosis"] + [f"band_{b}" for b in BANDS]
 CUR_FEATURES = ["cur_mean", "cur_ripple"]
 RIG_FEATURES = VIB_FEATURES + CUR_FEATURES + ["speed_rpm"]
 RIG_LABEL = "state"
 
 
-def simulate_window(state: str, rng: np.random.Generator, severity: float | None = None) -> dict:
-    """One second of vibration (g, AC-coupled) and current (A) for a motor in `state`."""
+def simulate_window(state: str, rng: np.random.Generator, severity: float | None = None,
+                    speed_factor: float | None = None) -> dict:
+    """One second of vibration (g, AC-coupled) and current (A) for a motor in `state`, running at
+    `speed_factor` x full speed (random in SPEED_RANGE if None). Same model as pdm_simulate in C."""
     if state not in STATES:
         raise ValueError(f"unknown state {state!r}, expected one of {STATES}")
     sev = rng.uniform(0.3, 1.0) if severity is None else severity
-    rpm = rng.uniform(1200, 1800)
+    sf = rng.uniform(*SPEED_RANGE) if speed_factor is None else speed_factor
+    rpm = rng.uniform(1200, 1800) * sf
     current = rng.uniform(1.0, 1.4)  # healthy load current
     if state == "friction":
         rpm *= 1 - 0.04 * sev
@@ -57,7 +68,7 @@ def simulate_window(state: str, rng: np.random.Generator, severity: float | None
 
     vib = tone(1, rng.uniform(0.02, 0.08)) + rng.normal(0, rng.uniform(0.015, 0.03), N)
     if state == "imbalance":
-        vib += tone(1, 0.4 * sev)
+        vib += tone(1, 0.4 * sev * sf ** 2)  # centrifugal force grows with speed squared
     elif state == "misalignment":
         vib += tone(2, 0.35 * sev) + tone(1, 0.1 * sev) + tone(3, 0.08 * sev)
     elif state == "looseness":
@@ -76,17 +87,30 @@ def simulate_window(state: str, rng: np.random.Generator, severity: float | None
     cur = current + ripple + rng.normal(0, 0.03, N)
     if state in ("imbalance", "misalignment"):
         cur += 0.03 * sev * np.sin(2 * np.pi * f * t)  # load torque varies once per turn
-    return {"state": state, "severity": sev, "rpm": rpm, "vib": vib, "cur": cur}
+    return {"state": state, "severity": sev, "speed_factor": sf, "rpm": rpm, "vib": vib, "cur": cur}
 
 
-def band_rms(x: np.ndarray, fs: int = FS) -> dict[str, float]:
-    """RMS of the signal inside each frequency band (Hann window, Parseval)."""
+def running_speed_hz(cur: np.ndarray, fs: int = FS) -> float:
+    """Revolutions per second from the commutator ripple of the current (biggest peak / 7)."""
+    spec = np.abs(np.fft.rfft((cur - cur.mean()) * np.hanning(len(cur))))
+    freqs = np.arange(len(spec)) * fs / len(cur)
+    lo, hi = RIPPLE_SEARCH_HZ
+    search = (freqs >= lo) & (freqs < hi)
+    return float(freqs[search][np.argmax(spec[search])] / COMMUTATOR_SEGMENTS)
+
+
+def band_rms(x: np.ndarray, speed_hz: float, fs: int = FS) -> dict[str, float]:
+    """RMS of the signal inside each band (Hann window, Parseval). Order bands follow speed_hz."""
     w = np.hanning(len(x))
     spec = np.abs(np.fft.rfft(x * w)) ** 2
-    freqs = np.fft.rfftfreq(len(x), 1 / fs)
+    freqs = np.arange(len(spec)) * fs / len(x)
     scale = 2 / (np.sum(w ** 2) * len(x))
-    return {f"band_{name}": float(np.sqrt(spec[(freqs >= lo) & (freqs < hi)].sum() * scale))
-            for name, (lo, hi) in BANDS.items()}
+    out = {}
+    for name, (unit, lo, hi) in BANDS.items():
+        if unit == "order":
+            lo, hi = lo * speed_hz, hi * speed_hz
+        out[f"band_{name}"] = float(np.sqrt(spec[(freqs >= lo) & (freqs < hi)].sum() * scale))
+    return out
 
 
 def window_features(vib: np.ndarray, cur: np.ndarray, fs: int = FS) -> dict[str, float]:
@@ -95,13 +119,10 @@ def window_features(vib: np.ndarray, cur: np.ndarray, fs: int = FS) -> dict[str,
     peak = float(np.max(np.abs(vib)))
     centred = vib - vib.mean()
     kurt = float(np.mean(centred ** 4) / max(np.mean(centred ** 2) ** 2, 1e-12))
-    spec = np.abs(np.fft.rfft(vib * np.hanning(len(vib))))
-    freqs = np.fft.rfftfreq(len(vib), 1 / fs)
-    in_1x = (freqs >= BANDS["1x"][0]) & (freqs < BANDS["1x"][1])
-    speed = float(freqs[in_1x][np.argmax(spec[in_1x])] * 60)  # running speed from the 1x peak
+    speed_hz = running_speed_hz(cur, fs)
     return {"vib_rms": rms, "vib_peak": peak, "vib_crest": peak / max(rms, 1e-12), "vib_kurtosis": kurt,
-            **band_rms(vib, fs), "cur_mean": float(cur.mean()), "cur_ripple": float(cur.std()),
-            "speed_rpm": speed}
+            **band_rms(vib, speed_hz, fs), "cur_mean": float(cur.mean()), "cur_ripple": float(cur.std()),
+            "speed_rpm": speed_hz * 60}
 
 
 def simulate_dataset(n_per_state: int = 300, seed: int = 0) -> pd.DataFrame:

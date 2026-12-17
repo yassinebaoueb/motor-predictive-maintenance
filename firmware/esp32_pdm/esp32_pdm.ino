@@ -1,0 +1,171 @@
+/* Motor predictive maintenance on an ESP32: edge AI, no PC needed.
+ *
+ * Every second: read 1 s of vibration + current -> 13 features (RMS, crest, kurtosis, FFT bands...)
+ * -> Decision Tree (model.h, exported from Python) -> fuzzy health % and speed % -> PWM speed command,
+ * status LEDs and a one-line report on the serial monitor.
+ *
+ * SIMULATE 1 (default, for Wokwi): the signals come from the built-in motor simulator.
+ *   - button "FAULT" cycles the simulated state: normal, imbalance, misalignment, looseness, friction, overload
+ *   - potentiometer "SEVERITY" sets how strong the fault is
+ *   - the PWM speed command feeds back into the simulated motor: slowing down really lowers an
+ *     imbalance (its force grows with speed squared)
+ * SIMULATE 0: real MPU6050 (I2C) + ACS712 current sensor, see docs/wiring.md.
+ *
+ * After a STOP the motor stays stopped until the "RESET" button is pressed (maintenance done; in
+ * simulation this also clears the simulated fault).
+ */
+#include <Wire.h>
+
+#include "model.h"
+#include "pdm_core.h"
+
+#define SIMULATE 1
+
+const int PIN_MOTOR = 25;     // PWM to the motor driver (an LED in Wokwi: brightness = speed)
+const int PIN_GREEN = 26;     // healthy
+const int PIN_YELLOW = 27;    // warning
+const int PIN_RED = 33;       // critical
+const int PIN_FAULT_BTN = 14; // cycle the simulated fault
+const int PIN_RESET_BTN = 13; // restart after a stop
+const int PIN_SEVERITY = 34;  // potentiometer (ADC)
+const int PIN_CURRENT = 35;   // ACS712 output through a 5 V -> 3.3 V divider (ADC)
+
+const float NOMINAL_CURRENT = 1.2f; // A, healthy load current (calibrate on the real motor)
+const int HOLD_WINDOWS = 10;        // after a warning, stay slowed down at least 10 s before speeding up
+const uint8_t MPU_ADDR = 0x68;
+
+static float vib[PDM_N], cur[PDM_N];
+static pdm_rng rng;
+static int sim_state = S_NORMAL;
+static float speed_cmd = 100.0f; // %
+static bool stopped = false;
+static int hold = 0; // windows left before the motor may speed up again
+static uint32_t window_count = 0;
+
+static bool pressed(int pin, bool &was_down) { // falling-edge detection, buttons wired to GND
+  bool down = digitalRead(pin) == LOW;
+  bool edge = down && !was_down;
+  was_down = down;
+  return edge;
+}
+
+#if !SIMULATE
+static void mpu_begin() {
+  Wire.begin(21, 22, 400000);
+  Wire.beginTransmission(MPU_ADDR); Wire.write(0x6B); Wire.write(0); Wire.endTransmission();   // wake up
+  Wire.beginTransmission(MPU_ADDR); Wire.write(0x1C); Wire.write(0); Wire.endTransmission();   // +-2 g
+  Wire.beginTransmission(MPU_ADDR); Wire.write(0x1A); Wire.write(1); Wire.endTransmission();   // DLPF 184 Hz
+}
+
+static float mpu_read_z_g() {
+  Wire.beginTransmission(MPU_ADDR); Wire.write(0x3F); Wire.endTransmission(false);
+  Wire.requestFrom(MPU_ADDR, (uint8_t)2);
+  int16_t raw = (Wire.read() << 8) | Wire.read();
+  return raw / 16384.0f; // LSB per g at +-2 g
+}
+
+static void read_window() { // 1,024 samples at 1,024 Hz
+  const uint32_t period_us = 1000000UL / PDM_FS;
+  uint32_t next = micros();
+  for (int i = 0; i < PDM_N; i++) {
+    while ((int32_t)(micros() - next) < 0) {}
+    next += period_us;
+    vib[i] = mpu_read_z_g();
+    float volts = analogReadMilliVolts(PIN_CURRENT) / 1000.0f * (5.0f / 3.3f); // undo the divider
+    cur[i] = (volts - 2.5f) / 0.185f;                                           // ACS712-05B: 185 mV/A
+  }
+  float m = 0; // the accelerometer also sees gravity: remove the mean (AC coupling)
+  for (int i = 0; i < PDM_N; i++) m += vib[i];
+  m /= PDM_N;
+  for (int i = 0; i < PDM_N; i++) vib[i] -= m;
+}
+#endif
+
+static void set_leds(const char *level) {
+  digitalWrite(PIN_GREEN, level[0] == 'h');
+  digitalWrite(PIN_YELLOW, level[0] == 'w');
+  digitalWrite(PIN_RED, level[0] == 'c');
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PIN_MOTOR, OUTPUT);
+  pinMode(PIN_GREEN, OUTPUT);
+  pinMode(PIN_YELLOW, OUTPUT);
+  pinMode(PIN_RED, OUTPUT);
+  pinMode(PIN_FAULT_BTN, INPUT_PULLUP);
+  pinMode(PIN_RESET_BTN, INPUT_PULLUP);
+  pdm_seed(&rng, 12345);
+#if !SIMULATE
+  mpu_begin();
+#endif
+  Serial.println("Motor monitor ready. FAULT button = next simulated fault, RESET = restart after stop.");
+}
+
+void loop() {
+  static bool fault_down = false, reset_down = false;
+  uint32_t start = millis();
+
+  if (pressed(PIN_FAULT_BTN, fault_down)) {
+    sim_state = (sim_state + 1) % PDM_N_STATES;
+    Serial.printf(">>> simulated state is now: %s\n", PDM_STATE_NAMES[sim_state]);
+  }
+  if (pressed(PIN_RESET_BTN, reset_down) && stopped) {
+    stopped = false;
+    speed_cmd = 100.0f;
+#if SIMULATE
+    sim_state = S_NORMAL; // the maintenance fixed the simulated fault
+#endif
+    hold = 0;
+    Serial.println(">>> RESET: maintenance done, motor restarted");
+  }
+
+  if (stopped) {
+    analogWrite(PIN_MOTOR, 0);
+    set_leds("critical");
+    Serial.println("STOPPED: fix the fault, then press RESET");
+    delay(1000);
+    return;
+  }
+
+#if SIMULATE
+  float severity = 0.3f + 0.7f * analogRead(PIN_SEVERITY) / 4095.0f;
+  pdm_simulate(sim_state, severity, speed_cmd / 100.0f, &rng, vib, cur);
+#else
+  read_window();
+#endif
+
+  float f[PDM_N_FEATURES], confidence, health, speed;
+  pdm_features(vib, cur, f);
+  int state = pdm_predict(f, &confidence);
+  float fault = state == S_NORMAL ? 0.0f : confidence;
+  pdm_health(f[F_VIB_RMS], f[F_CUR_MEAN] / NOMINAL_CURRENT, fault, &health, &speed);
+  const char *level = pdm_level(health);
+
+  if (speed < 20.0f) { // the fuzzy controller asks to stop: latch until RESET
+    stopped = true;
+    speed_cmd = 0.0f;
+  } else {
+    // Slowing down hides a fault (an imbalance shakes less at low speed), so after a warning the
+    // motor is not allowed to speed up again for HOLD_WINDOWS seconds: no fast/slow oscillation.
+    if (level[0] != 'h' || state != S_NORMAL) hold = HOLD_WINDOWS;
+    else if (hold > 0) hold--;
+    if (hold > 0 && speed > speed_cmd) speed = speed_cmd;
+    speed_cmd = 0.5f * speed_cmd + 0.5f * speed; // smooth the command: no jerks on the motor
+  }
+  analogWrite(PIN_MOTOR, (int)(speed_cmd * 2.55f));
+  set_leds(level);
+
+  window_count++;
+#if SIMULATE
+  Serial.printf("[%4lus] sim %-12s sev %.2f | ", (unsigned long)window_count, PDM_STATE_NAMES[sim_state], severity);
+#else
+  Serial.printf("[%4lus] ", (unsigned long)window_count);
+#endif
+  Serial.printf("pred %-12s %3.0f%% | vib %.3f g  I %.2f A  %4.0f rpm | health %3.0f%% %-8s | speed %3.0f%%%s | %s\n",
+                PDM_STATE_NAMES[state], confidence * 100, f[F_VIB_RMS], f[F_CUR_MEAN], f[F_SPEED_RPM],
+                health, level, speed_cmd, stopped ? " STOP" : "", PDM_ACTIONS[state]);
+
+  uint32_t used = millis() - start;
+  if (SIMULATE && used < 1000) delay(1000 - used); // real mode: reading the window already takes 1 s
+}
