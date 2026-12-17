@@ -98,3 +98,14 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | Serialization (joblib) | Saving a trained Python object to a file so another program can load and use it. |
 | CLI (command-line interface) | Running a program from the terminal with options, like python -m pdm.train --rebuild-features. |
 | Caching | Saving a slow intermediate result (the feature table) to reuse it instead of recomputing. |
+| Fuzzy logic | Logic where a statement can be partly true (a degree between 0 and 1), e.g. "vibration is 0.7 high". |
+| Membership function | Curve giving how much a value belongs to a fuzzy set (low, medium, high). |
+| Mamdani inference | Fuzzy method: fuzzify inputs, apply IF-THEN rules, combine the outputs, then defuzzify into one number. |
+| Defuzzification (centroid) | Turning the combined fuzzy output into one crisp number by taking its centre of gravity. |
+| Health score | 0-100 % summary of the motor's condition, computed by the fuzzy system. |
+| Expert system | Program that reasons with IF-THEN rules written from expert knowledge and explains its conclusions. |
+| Knowledge base | The set of rules of an expert system. |
+| Fact | A piece of known information the rules work on, e.g. "pressure_high". |
+| Forward chaining | Start from the known facts, fire every rule whose conditions hold, repeat until nothing new is found. |
+| z-score | How many standard deviations a value is from the normal mean; above 1 means clearly unusual. |
+| predict_proba | The probability the model gives to each class, not only the winning class. |
