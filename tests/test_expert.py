@@ -18,9 +18,9 @@ def test_forward_chaining_stops_when_nothing_new():
 
 def test_sensor_and_error_confirm_the_prediction():
     row = {"pressure_z": 2.0, "error4_count_24h": 1}
-    result = diagnose(row, "comp3", "critical")
+    result = diagnose(row, "comp3", "critical", "stop")
     assert result.status("comp3") == "confirmed"
-    assert result.actions() == ["reduce_speed", "replace_comp3"]
+    assert result.actions() == ["replace_comp3", "stop_motor"]
     assert not any("likely" in r.name for r in result.fired)
     assert any("pressure" in line for line in result.explanation())
 
@@ -38,7 +38,13 @@ def test_prediction_without_evidence_stays_unconfirmed():
 
 
 def test_drift_without_prediction_asks_to_watch():
-    assert "watch_comp4" in diagnose({"vibration_z": 1.8}, "none", "healthy").actions()
+    assert "watch_comp4" in diagnose({"vibration_z": 3.0}, "none", "healthy").actions()
+    assert diagnose({"vibration_z": 1.8}, "none", "healthy").actions() == []
+
+
+def test_speed_action_follows_the_fuzzy_command():
+    assert diagnose({}, "none", "warning", "reduce").actions() == ["reduce_speed"]
+    assert diagnose({}, "none", "healthy", "normal").actions() == []
 
 
 def test_facts_from_a_reading():

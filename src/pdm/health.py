@@ -3,6 +3,7 @@
 Inputs
 - failure_prob: probability that a component fails in the next 24 h (1 - P(none) from the classifier)
 - deviation:    how far the sensors are from normal, as the largest |z-score| of the 24 h means
+                (below 1.5 is ordinary noise: 4 sensors often have one value near |z| = 2 in normal hours)
 - errors_24h:   number of error events in the last 24 h
 
 Outputs
@@ -47,7 +48,7 @@ def speed_command(speed: float) -> str:
 
 def _build_system() -> ctrl.ControlSystem:
     prob = ctrl.Antecedent(np.linspace(0, 1, 101), "failure_prob")
-    dev = ctrl.Antecedent(np.linspace(0, 5, 101), "deviation")
+    dev = ctrl.Antecedent(np.linspace(0, 6, 121), "deviation")
     err = ctrl.Antecedent(np.linspace(0, 6, 61), "errors_24h")
     health = ctrl.Consequent(np.linspace(0, 100, 101), "health")
     speed = ctrl.Consequent(np.linspace(0, 100, 101), "speed")
@@ -56,9 +57,9 @@ def _build_system() -> ctrl.ControlSystem:
     prob["medium"] = fuzz.trimf(prob.universe, [0.2, 0.5, 0.8])
     prob["high"] = fuzz.trapmf(prob.universe, [0.6, 0.8, 1, 1])
 
-    dev["normal"] = fuzz.trapmf(dev.universe, [0, 0, 0.8, 1.5])
-    dev["elevated"] = fuzz.trimf(dev.universe, [0.8, 1.8, 2.8])
-    dev["severe"] = fuzz.trapmf(dev.universe, [2, 3, 5, 5])
+    dev["normal"] = fuzz.trapmf(dev.universe, [0, 0, 1.5, 2.5])
+    dev["elevated"] = fuzz.trimf(dev.universe, [1.5, 2.5, 3.5])
+    dev["severe"] = fuzz.trapmf(dev.universe, [3, 4, 6, 6])
 
     err["none"] = fuzz.trimf(err.universe, [0, 0, 1])
     err["some"] = fuzz.trimf(err.universe, [0, 1.5, 3])
@@ -96,7 +97,7 @@ class FuzzyHealth:
 
     def score(self, failure_prob: float, deviation: float, errors_24h: float) -> HealthResult:
         self._sim.input["failure_prob"] = float(np.clip(failure_prob, 0, 1))
-        self._sim.input["deviation"] = float(np.clip(deviation, 0, 5))
+        self._sim.input["deviation"] = float(np.clip(deviation, 0, 6))
         self._sim.input["errors_24h"] = float(np.clip(errors_24h, 0, 6))
         self._sim.compute()
         health = round(float(self._sim.output["health"]), 1)

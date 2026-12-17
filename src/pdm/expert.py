@@ -92,30 +92,36 @@ def build_knowledge_base() -> list[Rule]:
                   unless=[f"action:replace_{comp}"]),
             _rule(f"{comp}-inspect", [f"likely:{comp}"], f"action:inspect_{comp}",
                   f"{comp} is likely failing: schedule an inspection of {comp}"),
-            _rule(f"{comp}-watch", ["predicted:none", sig["sensor"]], f"action:watch_{comp}",
-                  f"no failure predicted, but the {label} sensor drifts like a {comp} failure"),
+            _rule(f"{comp}-watch", ["predicted:none", f"{sig['sensor']}_strong"], f"action:watch_{comp}",
+                  f"no failure predicted, but the {label} sensor drifts strongly like a {comp} failure"),
         ]
     rules.append(_rule("wear-risk", ["old_machine", "fragile_model"], "risk:high_wear",
                        "old machine of a model that fails about twice as often (EDA level 5)"))
-    rules.append(_rule("stop-motor", ["health_critical"], "action:reduce_speed",
-                       "health is critical: the fuzzy controller slows the motor down"))
+    rules.append(_rule("stop-motor", ["command_stop"], "action:stop_motor",
+                       "the fuzzy controller sets the speed near 0 %: stop the motor"))
+    rules.append(_rule("slow-motor", ["command_reduce"], "action:reduce_speed",
+                       "the fuzzy controller lowers the speed to protect the motor"))
     return rules
 
 
 KNOWLEDGE_BASE = build_knowledge_base()
 
 
-def build_facts(row: dict, prediction: str, health_level: str, z_threshold: float = 1.0) -> set[str]:
-    """Turn one hourly reading (features + model output + health level) into facts.
+def build_facts(row: dict, prediction: str, health_level: str, command: str = "normal",
+                z_threshold: float = 1.0, strong_z: float = 2.5) -> set[str]:
+    """Turn one hourly reading (features + model output + fuzzy result) into facts.
 
     `row` must hold the 24 h sensor z-scores as `<sensor>_z`, the 24 h error counts,
     `age`, and the model one-hot columns.
     """
-    facts = {f"predicted:{prediction}", f"health_{health_level}"}
+    facts = {f"predicted:{prediction}", f"health_{health_level}", f"command_{command}"}
     for sensor, direction in SENSOR_DIRECTION.items():
         z = row.get(f"{sensor}_z", 0.0)
-        if (direction == "high" and z > z_threshold) or (direction == "low" and z < -z_threshold):
+        signed = z if direction == "high" else -z
+        if signed > z_threshold:
             facts.add(f"{sensor}_{direction}")
+        if signed > strong_z:
+            facts.add(f"{sensor}_{direction}_strong")
     for i in range(1, 6):
         if row.get(f"error{i}_count_24h", 0) > 0:
             facts.add(f"error{i}_recent")
@@ -126,5 +132,5 @@ def build_facts(row: dict, prediction: str, health_level: str, z_threshold: floa
     return facts
 
 
-def diagnose(row: dict, prediction: str, health_level: str) -> Inference:
-    return forward_chain(build_facts(row, prediction, health_level), KNOWLEDGE_BASE)
+def diagnose(row: dict, prediction: str, health_level: str, command: str = "normal") -> Inference:
+    return forward_chain(build_facts(row, prediction, health_level, command), KNOWLEDGE_BASE)

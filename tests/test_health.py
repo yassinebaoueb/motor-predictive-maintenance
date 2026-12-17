@@ -26,7 +26,8 @@ def test_health_never_increases_when_risk_increases(fuzzy):
 
 
 def test_sensor_drift_alone_reduces_speed(fuzzy):
-    assert fuzzy.score(0.05, 2.0, 0).command == "reduce"
+    assert fuzzy.score(0.05, 3.0, 0).command == "reduce"
+    assert fuzzy.score(0.05, 1.2, 0).command == "normal"
 
 
 def test_out_of_range_inputs_are_clipped(fuzzy):

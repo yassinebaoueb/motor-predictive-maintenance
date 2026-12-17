@@ -43,7 +43,7 @@ def assess(bundle: dict, df: pd.DataFrame, fuzzy: FuzzyHealth | None = None) -> 
     for row, pred, p in zip(data.to_dict("records"), predictions, failure_prob, strict=True):
         deviation = max(abs(row[c]) for c in z_cols)
         h = fuzzy.score(p, deviation, sum(row[c] for c in error_cols))
-        inference = diagnose(row, pred, h.level)
+        inference = diagnose(row, pred, h.level, h.command)
         results.append({
             "machineID": row["machineID"],
             "datetime": row["datetime"],
@@ -73,7 +73,8 @@ def examples(bundle: dict, df: pd.DataFrame, n_risky: int = 2) -> pd.DataFrame:
     p = failure_probability(bundle, df)
     risky = p.sort_values(ascending=False).groupby(df["machineID"]).head(1).head(n_risky).index
     borderline = (p - 0.5).abs().idxmin()
-    healthy = p.idxmin()
+    z = add_z_scores(df, bundle["baseline"])[[f"{s}_z" for s in SENSORS]].abs().max(axis=1)
+    healthy = z[p < 0.01].idxmin()
     return df.loc[[*risky, borderline, healthy]]
 
 
