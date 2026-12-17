@@ -20,7 +20,8 @@ def test_sensor_and_error_confirm_the_prediction():
     row = {"pressure_z": 2.0, "error4_count_24h": 1}
     result = diagnose(row, "comp3", "critical")
     assert result.status("comp3") == "confirmed"
-    assert "replace_comp3" in result.actions()
+    assert result.actions() == ["reduce_speed", "replace_comp3"]
+    assert not any("likely" in r.name for r in result.fired)
     assert any("pressure" in line for line in result.explanation())
 
 
@@ -46,3 +47,14 @@ def test_facts_from_a_reading():
     assert {"predicted:comp1", "health_warning", "volt_high", "error1_recent",
             "old_machine", "fragile_model"} <= facts
     assert "rotate_low" not in facts
+
+
+def test_confirmed_but_not_critical_asks_for_inspection():
+    row = {"volt_z": 1.5, "error1_count_24h": 1}
+    assert diagnose(row, "comp1", "warning").actions() == ["inspect_comp1"]
+
+
+def test_unless_blocks_a_rule():
+    rules = [Rule("r", frozenset({"a"}), "b", "a gives b", unless=frozenset({"c"}))]
+    assert forward_chain({"a", "c"}, rules).fired == []
+    assert forward_chain({"a"}, rules).facts == {"a", "b"}

@@ -61,12 +61,20 @@ def assess(bundle: dict, df: pd.DataFrame, fuzzy: FuzzyHealth | None = None) -> 
     return pd.DataFrame(results, index=df.index)
 
 
-def riskiest(bundle: dict, df: pd.DataFrame, n: int = 5) -> pd.DataFrame:
-    """The n readings with the highest failure probability (fast: one predict_proba call)."""
+def failure_probability(bundle: dict, df: pd.DataFrame) -> pd.Series:
+    """1 - P(none) for every reading (fast: one predict_proba call)."""
     proba = bundle["model"].predict_proba(df[bundle["features"]])
     none_idx = list(bundle["model"].classes_).index(NO_FAILURE)
-    order = (1 - proba[:, none_idx]).argsort()[::-1][:n]
-    return df.iloc[order]
+    return pd.Series(1 - proba[:, none_idx], index=df.index)
+
+
+def examples(bundle: dict, df: pd.DataFrame, n_risky: int = 2) -> pd.DataFrame:
+    """A varied demo set: the riskiest readings (one per machine), a borderline one and a healthy one."""
+    p = failure_probability(bundle, df)
+    risky = p.sort_values(ascending=False).groupby(df["machineID"]).head(1).head(n_risky).index
+    borderline = (p - 0.5).abs().idxmin()
+    healthy = p.idxmin()
+    return df.loc[[*risky, borderline, healthy]]
 
 
 def main() -> None:
@@ -75,16 +83,16 @@ def main() -> None:
     from pdm.config import load_params
     from pdm.predict import load_bundle
 
-    parser = argparse.ArgumentParser(description="Assess the riskiest hours of the test period.")
+    parser = argparse.ArgumentParser(description="Assess example hours of the test period.")
     parser.add_argument("--params", default="params.yaml")
-    parser.add_argument("-n", type=int, default=3, help="number of readings to show")
+    parser.add_argument("-n", type=int, default=2, help="number of high-risk machines to show")
     args = parser.parse_args()
 
     params = load_params(args.params)
     bundle = load_bundle(params["output"]["model_path"])
     df = pd.read_parquet(params["data"]["features_path"])
     test = df[df["datetime"] >= pd.Timestamp(params["split"]["test_start"])]
-    for _, r in assess(bundle, riskiest(bundle, test, args.n)).iterrows():
+    for _, r in assess(bundle, examples(bundle, test, args.n)).iterrows():
         print(f"\nmachine {r.machineID} at {r.datetime}: predicted {r.prediction} ({r.status})")
         print(f"  failure prob {r.failure_prob} | health {r.health}% ({r.level})"
               f" | speed {r.speed}% ({r.command})")

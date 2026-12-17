@@ -1,7 +1,9 @@
 """Expert system with forward chaining (course chapter 2).
 
 Facts are short strings such as "predicted:comp3" or "pressure_high".
-A rule fires when all its conditions are known facts; it adds its conclusion as a new fact.
+A rule fires when all its conditions are known facts and none of its `unless` facts is known
+(negation as failure); it adds its conclusion as a new fact. Rules are tried in the order of the
+knowledge base, so a stronger conclusion (confirmed) is reached before a weaker one (likely).
 Forward chaining repeats this until no rule can add anything new, and keeps the list of
 fired rules: that list is the explanation of the diagnosis.
 
@@ -26,6 +28,7 @@ class Rule:
     conditions: frozenset[str]
     conclusion: str
     because: str
+    unless: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -54,15 +57,16 @@ def forward_chain(facts: set[str], rules: list[Rule]) -> Inference:
     while changed:
         changed = False
         for rule in rules:
-            if rule not in fired and rule.conditions <= known and rule.conclusion not in known:
+            if (rule not in fired and rule.conditions <= known and not rule.unless & known
+                    and rule.conclusion not in known):
                 known.add(rule.conclusion)
                 fired.append(rule)
                 changed = True
     return Inference(known, fired)
 
 
-def _rule(name: str, conditions: list[str], conclusion: str, because: str) -> Rule:
-    return Rule(name, frozenset(conditions), conclusion, because)
+def _rule(name: str, conditions: list[str], conclusion: str, because: str, unless: tuple = ()) -> Rule:
+    return Rule(name, frozenset(conditions), conclusion, because, frozenset(unless))
 
 
 def build_knowledge_base() -> list[Rule]:
@@ -78,11 +82,14 @@ def build_knowledge_base() -> list[Rule]:
             _rule(f"{comp}-confirmed", [f"sensor_evidence:{comp}", f"error_evidence:{comp}"],
                   f"confirmed:{comp}", f"sensor and error code both point to {comp}"),
             _rule(f"{comp}-likely-sensor", [f"sensor_evidence:{comp}"], f"likely:{comp}",
-                  f"one independent sign supports {comp}"),
+                  f"only the {label} sensor supports {comp}", unless=[f"confirmed:{comp}"]),
             _rule(f"{comp}-likely-error", [f"error_evidence:{comp}"], f"likely:{comp}",
-                  f"one independent sign supports {comp}"),
+                  f"only the error code supports {comp}", unless=[f"confirmed:{comp}"]),
             _rule(f"{comp}-replace", [f"confirmed:{comp}", "health_critical"], f"action:replace_{comp}",
                   f"{comp} is confirmed and health is critical: stop and replace {comp}"),
+            _rule(f"{comp}-inspect-confirmed", [f"confirmed:{comp}"], f"action:inspect_{comp}",
+                  f"{comp} is confirmed but health is not critical yet: inspect {comp} soon",
+                  unless=[f"action:replace_{comp}"]),
             _rule(f"{comp}-inspect", [f"likely:{comp}"], f"action:inspect_{comp}",
                   f"{comp} is likely failing: schedule an inspection of {comp}"),
             _rule(f"{comp}-watch", ["predicted:none", sig["sensor"]], f"action:watch_{comp}",
