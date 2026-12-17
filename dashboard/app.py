@@ -18,9 +18,11 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from pdm.analysis import class_separation, fit_pca, projection_sample
 from pdm.analytics import confusion_table, feature_importance, per_class_scores
 from pdm.config import load_params
-from pdm.data import SENSORS, csv_path
+from pdm.data import COMPONENTS, SENSORS, csv_path
+from pdm.features import LABEL, NO_FAILURE, feature_columns
 from pdm.fleet import (
     assess_machine,
     detect_alerts,
@@ -33,6 +35,7 @@ from pdm.fleet import (
 from pdm.health import HEALTHY_MIN, WARNING_MIN, FuzzyHealth
 from pdm.monitor import failure_probability
 from pdm.predict import load_bundle
+from pdm.split import time_split
 
 # ---------- look ----------
 
@@ -120,6 +123,15 @@ def get_snapshot(model_path: str, at: pd.Timestamp, _bundle: dict, _test: pd.Dat
 @st.cache_data(show_spinner="Predicting the whole test period...")
 def get_confusion(model_path: str, _bundle: dict, _test: pd.DataFrame) -> pd.DataFrame:
     return confusion_table(_bundle, _test)
+
+
+@st.cache_resource(show_spinner="Fitting the PCA on the training period...")
+def get_pca(features_path: str, split: tuple):
+    """PCA fitted on the training hours only, plus PCA coordinates of a test-period sample."""
+    df = pd.read_parquet(features_path)
+    train, _, test_df = time_split(df, *split)
+    result = fit_pca(train, feature_columns(df))
+    return result, projection_sample(result, test_df, n_components=6)
 
 
 @st.cache_data
@@ -485,3 +497,64 @@ with analytics_tab:
             st.caption("How much each feature reduces impurity across the forest's splits. The 24 h sensor "
                        "means and the error counts dominate, matching the EDA: each component moves one "
                        "sensor and has its own error code.")
+
+        st.divider()
+        st.markdown("##### PCA: how many directions does the data really have?")
+        split = params["split"]
+        pca, points = get_pca(params["data"]["features_path"],
+                              (split["val_start"], split["test_start"], split["gap_hours"]))
+        ev = pca.explained
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Features", len(pca.features))
+        m2.metric("Components for 80 % of variance", pca.n_for(0.8))
+        m3.metric("Variance kept by PC1 + PC2", f"{ev['cumulative'].iloc[1]:.0%}")
+
+        left, right = st.columns([1.3, 1])
+        with left:
+            head = ev.head(15)
+            fig = go.Figure()
+            fig.add_trace(go.Bar(x=head["component"], y=head["variance"], name="per component",
+                                 marker=dict(color=LINE), hovertemplate="%{x}: %{y:.1%}<extra></extra>"))
+            fig.add_trace(go.Scatter(x=head["component"], y=head["cumulative"], name="cumulative",
+                                     mode="lines+markers", line=dict(color="#e76624", width=2),
+                                     marker=dict(size=8), hovertemplate="%{x}: %{y:.1%}<extra></extra>"))
+            style(fig, "Scree plot: share of the variance kept (fitted on the training period)", 320)
+            fig.update_layout(hovermode="x unified")
+            fig.update_yaxes(tickformat=".0%", range=[0, 1])
+            st.plotly_chart(fig, width="stretch")
+        with right:
+            rows = []
+            for c in range(1, 6):
+                top = pca.top_features(c, 3)
+                rows.append({"component": f"PC{c}", "variance": f"{ev['variance'].iloc[c - 1]:.1%}",
+                             "main features": ", ".join(top["feature"])})
+            st.markdown("**What the first components are made of**")
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+            st.caption("Each of the first 4 components is one sensor (its raw value and rolling means): "
+                       "the sensors are independent, so PCA cannot squeeze the 39 features into a few axes.")
+
+        axes = [f"PC{i}" for i in range(1, 7)]
+        a1, a2, _ = st.columns([1, 1, 2])
+        x_axis = a1.selectbox("Horizontal axis", axes, index=0)
+        y_axis = a2.selectbox("Vertical axis", axes, index=1)
+        sep = class_separation(points, (x_axis, y_axis)).set_index("class")["distance"]
+        normal = points[points[LABEL] == NO_FAILURE]
+        panels = st.columns(len(COMPONENTS))
+        for panel, comp in zip(panels, COMPONENTS, strict=True):
+            group = points[points[LABEL] == comp]
+            fig = go.Figure()
+            fig.add_trace(go.Scattergl(x=normal[x_axis], y=normal[y_axis], mode="markers",
+                                       name="normal hours", hoverinfo="skip",
+                                       marker=dict(color="#5c6470", size=4, opacity=0.35)))
+            fig.add_trace(go.Scattergl(x=group[x_axis], y=group[y_axis], mode="markers",
+                                       name=f"24 h before {comp}", hovertemplate=f"{comp}<extra></extra>",
+                                       marker=dict(color=LINE, size=5, opacity=0.6)))
+            style(fig, f"{comp} · distance {sep.get(comp, float('nan')):.1f}", 300)
+            fig.update_layout(hovermode="closest", showlegend=False)
+            fig.update_xaxes(title=x_axis)
+            fig.update_yaxes(title=y_axis)
+            panel.plotly_chart(fig, width="stretch")
+        st.caption("Grey: a sample of 3,000 normal test hours. Blue: every test hour within 24 h of a "
+                   "failure of that component. Distance = gap between the two centres, in normal-hour "
+                   "spreads (above ~1 the failure hours stand apart). Try PC1-PC2 (pressure, vibration: "
+                   "comp3, comp4) then PC3-PC4 (rotation, voltage: comp2, comp1).")
