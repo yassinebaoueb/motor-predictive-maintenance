@@ -6,7 +6,15 @@ import pandas as pd
 import pytest
 
 from pdm.data import csv_path
-from pdm.fleet import failures_between, fleet_snapshot, level_counts, machine_history
+from pdm.fleet import (
+    assess_machine,
+    detect_alerts,
+    failures_between,
+    fleet_snapshot,
+    level_counts,
+    machine_history,
+    replay_start,
+)
 from pdm.predict import load_bundle
 
 APP = Path(__file__).resolve().parents[1] / "dashboard" / "app.py"
@@ -74,9 +82,44 @@ def test_dashboard_runs_without_error(project, monkeypatch):
     monkeypatch.setenv("PDM_PARAMS", str(params_path))
     at = AppTest.from_file(str(APP), default_timeout=120).run()
     assert not at.exception
-    assert len(at.tabs) == 2
+    assert len(at.tabs) == 4
     assert at.selectbox[0].value in set(df["machineID"])
+
+    # press Play: the live fragment advances one hour per run
+    at.button[0].click().run()
+    assert not at.exception
 
     # move the time slider to another hour of the test period: the page must redraw without error
     at.slider[0].set_value(pd.Timestamp("2015-10-01 12:00").to_pydatetime()).run()
     assert not at.exception
+
+
+def test_replay_starts_before_the_riskiest_hour(project):
+    _, _, bundle, df = project
+    start = replay_start(bundle, df, 1, hours_before=72)
+    assert df.loc[df["machineID"] == 1, "datetime"].min() <= start
+    row = assess_machine(bundle, df, 1, start)
+    assert row["datetime"] == start
+    assert assess_machine(bundle, df, 1, "2000-01-01") is None
+
+
+def _reading(level, prediction="none", actions=(), health=90.0):
+    return {"level": level, "prediction": prediction, "actions": list(actions), "health": health,
+            "failure_prob": 0.9, "status": "confirmed"}
+
+
+def test_alerts_when_health_drops_and_failure_is_predicted():
+    events = detect_alerts(_reading("healthy"),
+                           _reading("critical", "comp2", ["replace_comp2", "stop_motor"], 12))
+    texts = [e["text"] for e in events]
+    assert any("dropped to critical" in t for t in texts)
+    assert any("predicts comp2" in t for t in texts)
+    assert "action: replace_comp2" in texts and "action: stop_motor" in texts
+    assert {e["level"] for e in events} == {"critical"}
+
+
+def test_no_alert_when_nothing_changes():
+    r = _reading("warning", actions=["reduce_speed"], health=45)
+    assert detect_alerts(r, dict(r)) == []
+    assert detect_alerts(None, _reading("healthy")) == []
+    assert "recovered" in detect_alerts(_reading("critical"), _reading("healthy"))[0]["text"]
