@@ -1,26 +1,40 @@
-"""Streamlit dashboard: the fleet at a chosen hour, and one machine in detail.
+"""Streamlit dashboard: live replay, fleet overview, machine detail and model analytics.
 
 Run from the repo root (inside WSL):
     streamlit run dashboard/app.py
 Settings come from params.yaml, or from the file named in the PDM_PARAMS environment variable.
 
 Only the test period is shown: hours the model never saw during training, so what you see is honest.
-All the logic lives in src/pdm (fleet, monitor, health, expert); this file only draws.
+The live replay streams the real hourly readings of one machine (1 simulated hour per tick).
+All the logic lives in src/pdm (fleet, monitor, health, expert, analytics); this file only draws.
 """
 
+import json
 import os
 from datetime import timedelta
+from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from pdm.analytics import confusion_table, feature_importance, per_class_scores
 from pdm.config import load_params
 from pdm.data import SENSORS, csv_path
-from pdm.fleet import failures_between, fleet_snapshot, level_counts, machine_history
+from pdm.fleet import (
+    assess_machine,
+    detect_alerts,
+    failures_between,
+    fleet_snapshot,
+    level_counts,
+    machine_history,
+    replay_start,
+)
 from pdm.health import HEALTHY_MIN, WARNING_MIN, FuzzyHealth
 from pdm.monitor import failure_probability
 from pdm.predict import load_bundle
+
+# ---------- look ----------
 
 # Status colors are reserved for health levels and always shown with an icon and a label.
 LEVELS = {
@@ -28,16 +42,40 @@ LEVELS = {
     "warning": {"color": "#fbb315", "icon": "⚠️"},
     "healthy": {"color": "#0aac23", "icon": "✅"},
 }
-LINE = "#257de0"
-BAND = "rgba(37,125,224,0.12)"
-GRID = "#e7e7e7"
+LINE = "#338ced"
+BAND = "rgba(51,140,237,0.10)"
+GRID = "#2a2f36"
+AXIS = "#474747"
+MUTED = "#9c9c9c"
 SENSOR_NAMES = {"volt": "Voltage (V)", "rotate": "Rotation (rpm)",
-                "pressure": "Pressure", "vibration": "Vibration"}
+                "pressure": "Pressure (kPa)", "vibration": "Vibration (mm/s)"}
+SPEEDS = {"slow (1 h every 2 s)": 2.0, "normal (1 h per second)": 1.0, "fast (2 h per second)": 0.5}
+LIVE_WINDOW_H = 48
 
 st.set_page_config(page_title="Motor predictive maintenance", page_icon="⚙️", layout="wide")
+st.markdown("""
+<style>
+.block-container {padding-top: 1.6rem; padding-bottom: 2rem;}
+h1, h2, h3 {letter-spacing: -0.01em;}
+div[data-testid="stMetric"] {background: #181c22; border: 1px solid #262b33; border-radius: 10px;
+                             padding: 12px 16px;}
+div[data-testid="stMetricLabel"] p {color: #9c9c9c; font-size: 0.8rem; text-transform: uppercase;
+                                    letter-spacing: 0.04em;}
+.pill {display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 0.85rem;}
+.topbar {display: flex; justify-content: space-between; align-items: baseline;
+         border-bottom: 1px solid #262b33; padding-bottom: 8px; margin-bottom: 12px;}
+.topbar .title {font-size: 1.6rem; font-weight: 700;}
+.topbar .meta {color: #9c9c9c; font-size: 0.85rem;}
+.live-dot {display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #dc3c3d;
+           margin-right: 6px; animation: pulse 1.2s infinite;}
+@keyframes pulse {0% {opacity: 1;} 50% {opacity: 0.25;} 100% {opacity: 1;}}
+.log {font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.82rem; line-height: 1.6;}
+.log .t {color: #9c9c9c; margin-right: 8px;}
+</style>
+""", unsafe_allow_html=True)
 
 
-# ---------- data (cached: loaded once, reused on every click) ----------
+# ---------- data (cached: loaded once, reused on every rerun) ----------
 
 @st.cache_resource
 def get_bundle(path: str) -> dict:
@@ -62,6 +100,11 @@ def get_failures(raw_dir: str) -> pd.DataFrame | None:
 
 
 @st.cache_data
+def get_metrics(path: str) -> dict | None:
+    return json.loads(Path(path).read_text(encoding="utf-8")) if Path(path).exists() else None
+
+
+@st.cache_data
 def riskiest_hour(model_path: str, _bundle: dict, _test: pd.DataFrame) -> pd.Timestamp:
     """Default time: the riskiest hour of the test period, at least 7 days in so the charts have history."""
     later = _test[_test["datetime"] >= _test["datetime"].min() + timedelta(days=7)]
@@ -74,92 +117,123 @@ def get_snapshot(model_path: str, at: pd.Timestamp, _bundle: dict, _test: pd.Dat
     return fleet_snapshot(_bundle, _test, at, get_fuzzy())
 
 
-# ---------- small drawing helpers ----------
+@st.cache_data(show_spinner="Predicting the whole test period...")
+def get_confusion(model_path: str, _bundle: dict, _test: pd.DataFrame) -> pd.DataFrame:
+    return confusion_table(_bundle, _test)
+
+
+@st.cache_data
+def get_replay_start(model_path: str, machine: int, _bundle: dict, _test: pd.DataFrame) -> pd.Timestamp:
+    return replay_start(_bundle, _test, machine)
+
+
+# ---------- drawing helpers ----------
+
+def pill(level: str) -> str:
+    c = LEVELS[level]["color"]
+    ink = "#0b0b0b" if level == "warning" else "#ffffff"
+    return f'<span class="pill" style="background:{c};color:{ink}">{LEVELS[level]["icon"]} {level}</span>'
+
 
 def badge(level: str) -> str:
     return f"{LEVELS[level]['icon']} {level}"
 
 
-def base_layout(fig: go.Figure, title: str, height: int = 260) -> go.Figure:
-    fig.update_layout(title=dict(text=title, font=dict(size=14)), height=height,
-                      margin=dict(l=10, r=10, t=40, b=10), hovermode="x unified",
-                      legend=dict(orientation="h", y=-0.2))
-    fig.update_xaxes(showgrid=False)
-    fig.update_yaxes(gridcolor=GRID, gridwidth=1)
+def style(fig: go.Figure, title: str, height: int = 250) -> go.Figure:
+    fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                      title=dict(text=title, font=dict(size=13, color="#e8eaed"), x=0, xanchor="left"),
+                      height=height, margin=dict(l=8, r=8, t=36, b=8), hovermode="x unified",
+                      legend=dict(orientation="h", x=1, xanchor="right", y=1.0, yanchor="bottom",
+                                  font=dict(size=11), bgcolor="rgba(0,0,0,0)"),
+                      font=dict(color=MUTED, size=11), uirevision="keep")
+    fig.update_xaxes(showgrid=False, linecolor=AXIS)
+    fig.update_yaxes(gridcolor=GRID, zeroline=False)
     return fig
 
 
-def health_gauge(health: float, level: str) -> go.Figure:
+def health_gauge(health: float, level: str, height: int = 230) -> go.Figure:
     fig = go.Figure(go.Indicator(
-        mode="gauge+number", value=health, number=dict(suffix=" %"),
-        title=dict(text=f"Health: {badge(level)}", font=dict(size=14)),
+        mode="gauge+number", value=health, number=dict(suffix=" %", font=dict(size=40, color="#e8eaed")),
         gauge=dict(
-            axis=dict(range=[0, 100]),
-            bar=dict(color=LEVELS[level]["color"], thickness=0.3),
+            axis=dict(range=[0, 100], tickcolor=AXIS, tickfont=dict(color=MUTED)),
+            bar=dict(color=LEVELS[level]["color"], thickness=0.32),
+            bgcolor="rgba(0,0,0,0)", borderwidth=0,
             steps=[
-                dict(range=[0, WARNING_MIN], color="rgba(220,60,61,0.15)"),
+                dict(range=[0, WARNING_MIN], color="rgba(220,60,61,0.18)"),
                 dict(range=[WARNING_MIN, HEALTHY_MIN], color="rgba(251,179,21,0.18)"),
-                dict(range=[HEALTHY_MIN, 100], color="rgba(10,172,35,0.15)"),
+                dict(range=[HEALTHY_MIN, 100], color="rgba(10,172,35,0.18)"),
             ],
         ),
     ))
-    fig.update_layout(height=230, margin=dict(l=35, r=35, t=50, b=10))
+    fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", height=height, margin=dict(l=30, r=30, t=20, b=0))
     return fig
 
 
 def add_real_failures(fig: go.Figure, real: pd.DataFrame) -> None:
     for _, f in real.iterrows():
-        fig.add_vline(x=f["datetime"], line=dict(color="#191919", width=1, dash="dot"),
+        fig.add_vline(x=f["datetime"], line=dict(color="#e8eaed", width=1, dash="dot"),
                       annotation_text=f"real failure: {f['failure']}", annotation_position="top left",
-                      annotation_font_size=10)
+                      annotation_font=dict(size=10, color="#e8eaed"))
 
 
-def sensor_chart(history: pd.DataFrame, sensor: str, baseline: dict, real: pd.DataFrame) -> go.Figure:
+def sensor_chart(history: pd.DataFrame, sensor: str, baseline: dict, real: pd.DataFrame,
+                 x_range=None, height: int = 230) -> go.Figure:
     col, b = f"{sensor}_mean_24h", baseline[sensor]
     low, high = b["mean"] - 2 * b["std"], b["mean"] + 2 * b["std"]
     fig = go.Figure()
     fig.add_hrect(y0=low, y1=high, fillcolor=BAND, line_width=0)
     for y in (low, high):
-        fig.add_hline(y=y, line=dict(color=LINE, width=1, dash="dash"), opacity=0.5)
+        fig.add_hline(y=y, line=dict(color=LINE, width=1, dash="dash"), opacity=0.45)
     fig.add_trace(go.Scatter(x=history["datetime"], y=history[col], mode="lines", name="24 h mean",
-                             line=dict(color=LINE, width=2), showlegend=False,
+                             line=dict(color=LINE, width=2, shape="spline", smoothing=0.6), showlegend=False,
                              hovertemplate="%{y:.1f}<extra></extra>"))
+    if len(history):
+        last_point = history.iloc[[-1]]
+        fig.add_trace(go.Scatter(x=last_point["datetime"], y=last_point[col], mode="markers",
+                                 showlegend=False,
+                                 marker=dict(color=LINE, size=9, line=dict(color="#0f1216", width=2)),
+                                 hoverinfo="skip"))
     flagged = history[history["prediction"] != "none"]
     fig.add_trace(go.Scatter(x=flagged["datetime"], y=flagged[col], mode="markers",
                              name="model predicts a failure",
                              marker=dict(color=LEVELS["critical"]["color"], size=8, symbol="x",
-                                         line=dict(color="white", width=1)),
+                                         line=dict(color="#0f1216", width=1)),
                              customdata=flagged["prediction"],
                              hovertemplate="predicted %{customdata}<extra></extra>"))
     add_real_failures(fig, real)
-    base_layout(fig, f"{SENSOR_NAMES[sensor]}: 24 h mean, normal band = mean ± 2 std")
+    style(fig, f"{SENSOR_NAMES[sensor]} · 24 h mean · band = normal ± 2 std", height)
+    if x_range is not None:
+        fig.update_xaxes(range=x_range)
     return fig
 
 
-def probability_chart(history: pd.DataFrame, real: pd.DataFrame) -> go.Figure:
+def probability_chart(history: pd.DataFrame, real: pd.DataFrame, x_range=None,
+                      height: int = 230) -> go.Figure:
     fig = go.Figure(go.Scatter(x=history["datetime"], y=history["failure_prob"], mode="lines",
-                               line=dict(color=LINE, width=2), showlegend=False,
+                               line=dict(color=LINE, width=2), fill="tozeroy",
+                               fillcolor="rgba(51,140,237,0.12)", showlegend=False,
                                hovertemplate="%{y:.0%}<extra></extra>"))
     add_real_failures(fig, real)
-    base_layout(fig, "Failure probability in the next 24 h (1 - P(none))")
+    style(fig, "Failure probability in the next 24 h", height)
     fig.update_yaxes(range=[0, 1.05], tickformat=".0%")
+    if x_range is not None:
+        fig.update_xaxes(range=x_range)
     return fig
 
 
-def z_chart(row: pd.Series) -> go.Figure:
-    names = [SENSOR_NAMES[s] for s in SENSORS]
+def z_chart(row: dict, height: int = 230) -> go.Figure:
+    names = [SENSOR_NAMES[s].split(" (")[0] for s in SENSORS]
     values = [row[f"{s}_z"] for s in SENSORS]
-    fig = go.Figure(go.Bar(x=values, y=names, orientation="h", marker=dict(color=LINE),
+    colors = [LEVELS["critical"]["color"] if abs(v) > 2.5 else LINE for v in values]
+    fig = go.Figure(go.Bar(x=values, y=names, orientation="h", marker=dict(color=colors),
                            text=[f"{v:+.1f}" for v in values], textposition="outside",
                            hovertemplate="%{y}: z = %{x:.2f}<extra></extra>"))
     for x in (-2.5, 2.5):
-        fig.add_vline(x=x, line=dict(color="#666666", width=1, dash="dash"))
-    fig.add_annotation(x=2.5, y=0, yref="paper", yanchor="top", text="strong drift",
-                       showarrow=False, font_size=10)
-    base_layout(fig, "Sensor drift now (z-score vs normal hours)", height=230)
+        fig.add_vline(x=x, line=dict(color=MUTED, width=1, dash="dash"))
+    style(fig, "Sensor drift now (z-score, dashed = strong drift)", height)
     fig.update_layout(hovermode="closest")
     lim = max(3.5, max(abs(v) for v in values) + 1)
-    fig.update_xaxes(range=[-lim, lim], zeroline=True, zerolinecolor="#c2c2c2")
+    fig.update_xaxes(range=[-lim, lim], zeroline=True, zerolinecolor=AXIS)
     return fig
 
 
@@ -168,48 +242,157 @@ def color_level(value: str) -> str:
     return f"color: {LEVELS[level]['color']}; font-weight: 600" if level in LEVELS else ""
 
 
-# ---------- page ----------
+def rules_and_actions(row: dict) -> None:
+    a, b = st.columns(2)
+    with a:
+        st.markdown("##### Actions")
+        if row["actions"]:
+            st.markdown("\n".join(f"- `{x}`" for x in row["actions"]))
+        else:
+            st.markdown("No action needed.")
+    with b:
+        st.markdown("##### Why (rules that fired)")
+        if row["explanation"]:
+            st.markdown("\n".join(f"- {x}" for x in row["explanation"]))
+        else:
+            st.markdown("No rule fired: nothing unusual.")
+
+
+# ---------- load ----------
 
 params = load_params(os.environ.get("PDM_PARAMS", "params.yaml"))
 model_path = params["output"]["model_path"]
 bundle = get_bundle(model_path)
 test = get_test(params["data"]["features_path"], params["split"]["test_start"])
 failures = get_failures(params["data"]["raw_dir"])
-
-st.title("⚙️ Motor predictive maintenance")
-st.caption("Test period only: hours the model never saw during training. "
-           "Classifier → fuzzy health score and speed → expert system with explained rules.")
+metrics = get_metrics(params["output"]["metrics_path"])
 
 first, last = test["datetime"].min().to_pydatetime(), test["datetime"].max().to_pydatetime()
+test_f1 = f"test macro F1 {metrics['test']['macro_f1']:.3f}" if metrics else "no metrics.json"
+st.markdown(
+    f'<div class="topbar"><span class="title">⚙️ Motor predictive maintenance</span>'
+    f'<span class="meta">{params["model"]["name"].replace("_", " ")} · {test_f1} · '
+    f'{test["machineID"].nunique()} machines · test period {first:%Y-%m-%d} → {last:%Y-%m-%d}</span></div>',
+    unsafe_allow_html=True)
+
+TABS = ["🔴 Live monitor", "Fleet", "Machine", "Analytics"]
+live_tab, fleet_tab, machine_tab, analytics_tab = st.tabs(TABS)
+
+
+# ---------- live monitor ----------
+
+def reset_live(machine: int) -> None:
+    start = get_replay_start(model_path, machine, bundle, test)
+    st.session_state.update(live_machine=machine, live_now=start, live_prev=None, live_log=[],
+                            live_delta=None)
+
+
+with live_tab:
+    machines_all = sorted(test["machineID"].unique().tolist())
+    default_machine = int(get_snapshot(model_path, riskiest_hour(model_path, bundle, test), bundle, test)
+                          .iloc[0]["machineID"])
+    c1, c2, c3, c4 = st.columns([1.2, 1.4, 0.7, 0.7], vertical_alignment="bottom")
+    machine_live = c1.selectbox("Machine", machines_all, index=machines_all.index(default_machine),
+                                format_func=lambda m: f"machine {m}", key="live_select")
+    speed = c2.selectbox("Replay speed", list(SPEEDS), index=1)
+    if st.session_state.get("live_machine") != machine_live:
+        reset_live(machine_live)
+        st.session_state.live_playing = False
+    if c3.button("⏸ Pause" if st.session_state.get("live_playing") else "▶ Play", width="stretch"):
+        st.session_state.live_playing = not st.session_state.get("live_playing", False)
+        st.rerun()
+    if c4.button("↺ Restart", width="stretch"):
+        reset_live(machine_live)
+        st.rerun()
+    st.caption("Replays the machine's real hourly readings from the test period, starting 72 h before its "
+               "riskiest hour. Every tick = 1 hour: the classifier, the fuzzy health score and the expert "
+               "system run on the new reading, exactly as they would on a live machine.")
+
+    playing = st.session_state.get("live_playing", False)
+
+    @st.fragment(run_every=timedelta(seconds=SPEEDS[speed]) if playing else None)
+    def live_view() -> None:
+        s = st.session_state
+        if s.get("live_playing") and s.live_now < pd.Timestamp(last):
+            s.live_now = s.live_now + pd.Timedelta(hours=1)
+        now, m = s.live_now, s.live_machine
+        row = assess_machine(bundle, test, m, now, get_fuzzy())
+        if row is None:
+            st.info("No reading for this machine yet.")
+            return
+        if s.live_prev is None or s.live_prev["datetime"] != row["datetime"]:
+            for e in detect_alerts(s.live_prev, row):
+                s.live_log.insert(0, {"time": row["datetime"], **e})
+            prev_health = s.live_prev["health"] if s.live_prev else None
+            s.live_prev = row
+            s.live_delta = None if prev_health is None else row["health"] - prev_health
+        history = machine_history(bundle, test, m, now, hours=LIVE_WINDOW_H)
+        real = failures_between(failures, m, now - pd.Timedelta(hours=LIVE_WINDOW_H), now)
+        x_range = [now - pd.Timedelta(hours=LIVE_WINDOW_H), now + pd.Timedelta(hours=2)]
+
+        dot = '<span class="live-dot"></span>LIVE' if s.get("live_playing") else "⏸ PAUSED"
+        st.markdown(f"{dot} &nbsp; **machine {m}** &nbsp; · &nbsp; {now:%Y-%m-%d %H:%M} &nbsp; "
+                    f"{pill(row['level'])}", unsafe_allow_html=True)
+        k1, k2, k3, k4 = st.columns(4)
+        delta = s.get("live_delta")
+        shown_delta = f"{delta:+.0f} pts" if delta and abs(delta) >= 0.5 else None
+        k1.metric("Health", f"{row['health']:.0f} %", shown_delta)
+        k2.metric(f"Motor speed · {row['command']}", f"{row['speed']:.0f} %")
+        k3.metric("Failure probability (24 h)", f"{row['failure_prob']:.0%}")
+        k4.metric(f"Prediction · expert: {row['status']}", row["prediction"])
+
+        g, p = st.columns([1, 2])
+        g.plotly_chart(health_gauge(row["health"], row["level"]), width="stretch", key="live_gauge")
+        p.plotly_chart(probability_chart(history, real, x_range), width="stretch", key="live_prob")
+        grid = st.columns(2)
+        for i, sensor in enumerate(SENSORS):
+            grid[i % 2].plotly_chart(sensor_chart(history, sensor, bundle["baseline"], real, x_range),
+                                     width="stretch", key=f"live_{sensor}")
+
+        left, right = st.columns([1.2, 1])
+        with left:
+            st.markdown("##### Alert log")
+            if s.live_log:
+                lines = [f'<div><span class="t">{e["time"]:%m-%d %H:%M}</span>{LEVELS[e["level"]]["icon"]} '
+                         f'{e["text"]}</div>' for e in s.live_log[:40]]
+                st.markdown(f'<div class="log">{"".join(lines)}</div>', unsafe_allow_html=True)
+            else:
+                st.caption("No alert yet: the machine is healthy.")
+        with right:
+            rules_and_actions(row)
+
+    live_view()
+
+
+# ---------- fleet and machine (choose an hour) ----------
+
 default = riskiest_hour(model_path, bundle, test).to_pydatetime()
 with st.sidebar:
-    st.header("Time and machine")
+    st.header("Fleet and machine views")
     at = st.slider("Hour", min_value=first, max_value=last, value=default,
                    step=timedelta(hours=1), format="YYYY-MM-DD HH:mm")
     snapshot = get_snapshot(model_path, pd.Timestamp(at), bundle, test)
-    machines = snapshot["machineID"].tolist()
-    machine = st.selectbox("Machine (riskiest first)", machines, index=0,
+    machine = st.selectbox("Machine (riskiest first)", snapshot["machineID"].tolist(), index=0,
                            format_func=lambda m: f"machine {m}")
-    st.caption("Default hour: the riskiest moment of the test period.")
-
-fleet_tab, machine_tab = st.tabs(["Fleet", f"Machine {machine}"])
+    st.caption("Default hour: the riskiest moment of the test period. The live monitor has its own controls.")
 
 with fleet_tab:
     counts = level_counts(snapshot)
-    cols = st.columns(3)
-    for col, level in zip(cols, ("critical", "warning", "healthy"), strict=True):
+    cols = st.columns(4)
+    cols[0].metric("Machines", len(snapshot))
+    for col, level in zip(cols[1:], ("critical", "warning", "healthy"), strict=True):
         col.metric(badge(level), counts[level])
     shown = ["machineID", "level", "health", "speed", "command",
              "failure_prob", "prediction", "status", "actual"]
     table = snapshot.assign(level=snapshot["level"].map(badge))[shown]
     st.dataframe(
         table.style.map(color_level, subset=["level"]),
-        hide_index=True, width="stretch",
+        hide_index=True, width="stretch", height=460,
         column_config={
             "machineID": "Machine",
             "level": "Health level",
-            "health": st.column_config.NumberColumn("Health %", format="%.1f"),
-            "speed": st.column_config.NumberColumn("Speed %", format="%.1f"),
+            "health": st.column_config.ProgressColumn("Health", format="%.0f %%", min_value=0, max_value=100),
+            "speed": st.column_config.NumberColumn("Speed %", format="%.0f"),
             "command": "Motor command",
             "failure_prob": st.column_config.NumberColumn("Failure prob.", format="%.2f"),
             "prediction": "Predicted",
@@ -220,39 +403,24 @@ with fleet_tab:
     )
 
 with machine_tab:
-    row = snapshot[snapshot["machineID"] == machine].iloc[0]
+    row = snapshot[snapshot["machineID"] == machine].iloc[0].to_dict()
     history = machine_history(bundle, test, machine, at)
     real = failures_between(failures, machine, history["datetime"].min(), at)
     upcoming = failures_between(failures, machine, at, pd.Timestamp(at) + timedelta(hours=24))
-    now = history.iloc[-1]
 
-    left, mid, right = st.columns([1.2, 1, 1.2])
-    left.plotly_chart(health_gauge(row["health"], row["level"]), width="stretch")
-    with mid:
-        st.metric(f"Motor speed command: {row['command']}", f"{row['speed']:.0f} %")
-        st.metric("Failure probability (24 h)", f"{row['failure_prob']:.0%}")
-        predicted = row["prediction"]
-        st.markdown(f"**Predicted:** {predicted}  \n**Expert check:** {row['status']}  \n"
-                    f"**Truth (next 24 h):** {row['actual']}")
-    right.plotly_chart(z_chart(now), width="stretch")
+    st.markdown(f"**machine {machine}** &nbsp; · &nbsp; {pd.Timestamp(at):%Y-%m-%d %H:%M} &nbsp; "
+                f"{pill(row['level'])}", unsafe_allow_html=True)
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Health", f"{row['health']:.0f} %")
+    k2.metric(f"Motor speed · {row['command']}", f"{row['speed']:.0f} %")
+    k3.metric("Failure probability (24 h)", f"{row['failure_prob']:.0%}")
+    k4.metric(f"Prediction · expert: {row['status']}", row["prediction"])
+    g, z = st.columns([1, 1.3])
+    g.plotly_chart(health_gauge(row["health"], row["level"]), width="stretch")
+    z.plotly_chart(z_chart(history.iloc[-1].to_dict()), width="stretch")
+    rules_and_actions(row)
 
-    a, b = st.columns(2)
-    with a:
-        st.subheader("Actions")
-        if row["actions"]:
-            for action in row["actions"]:
-                st.markdown(f"- `{action}`")
-        else:
-            st.markdown("No action needed.")
-    with b:
-        st.subheader("Why (rules that fired)")
-        if row["explanation"]:
-            for line in row["explanation"]:
-                st.markdown(f"- {line}")
-        else:
-            st.markdown("No rule fired: nothing unusual.")
-
-    st.subheader("Last 7 days")
+    st.markdown("##### Last 7 days")
     st.caption("✕ marks hours where the model predicted a failure. Dotted vertical lines are real "
                "past failures from PdM_failures.csv (ground truth).")
     for _, f in upcoming.iterrows():
@@ -262,5 +430,58 @@ with machine_tab:
     st.plotly_chart(probability_chart(history, real), width="stretch")
     grid = st.columns(2)
     for i, sensor in enumerate(SENSORS):
-        grid[i % 2].plotly_chart(sensor_chart(history, sensor, bundle["baseline"], real),
-                                 width="stretch")
+        grid[i % 2].plotly_chart(sensor_chart(history, sensor, bundle["baseline"], real), width="stretch")
+
+
+# ---------- analytics ----------
+
+with analytics_tab:
+    if metrics is None:
+        st.warning("No metrics.json: run `python -m pdm.train` first.")
+    else:
+        st.markdown("##### Model scores (macro average over none + 4 components)")
+        cols = st.columns(6)
+        for i, (split, short) in enumerate((("validation", "val"), ("test", "test"))):
+            for j, name in enumerate(("f1", "precision", "recall")):
+                cols[i * 3 + j].metric(f"{short} {name}", f"{metrics[split][f'macro_{name}']:.3f}")
+
+        left, right = st.columns(2)
+        with left:
+            scores = per_class_scores(metrics["test"])
+            fig = go.Figure()
+            for name, color in (("precision", "#338ced"), ("recall", "#e76624"), ("f1", "#00a888")):
+                fig.add_trace(go.Bar(y=scores["class"], x=scores[name], name=name, orientation="h",
+                                     marker=dict(color=color),
+                                     hovertemplate=f"%{{y}} {name}: %{{x:.3f}}<extra></extra>"))
+            style(fig, "Test scores per class", 320)
+            fig.update_layout(barmode="group", hovermode="closest", bargap=0.25, bargroupgap=0.08)
+            fig.update_xaxes(range=[0, 1.05])
+            fig.update_yaxes(autorange="reversed")
+            st.plotly_chart(fig, width="stretch")
+        with right:
+            cm = get_confusion(model_path, bundle, test)
+            share = cm.div(cm.sum(axis=1), axis=0)
+            fig = go.Figure(go.Heatmap(
+                z=share.values, x=list(cm.columns), y=list(cm.index), zmin=0, zmax=1,
+                colorscale=[[0, "#181c22"], [1, "#338ced"]], showscale=False,
+                text=cm.values, texttemplate="%{text:,}", textfont=dict(color="#e8eaed"),
+                hovertemplate="true %{y} → predicted %{x}<br>%{text:,} hours (%{z:.1%} of row)"
+                              "<extra></extra>"))
+            style(fig, "Confusion matrix on the test period (colour = share of the true class)", 320)
+            fig.update_layout(hovermode="closest")
+            fig.update_xaxes(title="predicted", side="bottom")
+            fig.update_yaxes(title="true", autorange="reversed")
+            st.plotly_chart(fig, width="stretch")
+
+        imp = feature_importance(bundle, top=15)
+        if not imp.empty:
+            fig = go.Figure(go.Bar(x=imp["importance"], y=imp["feature"], orientation="h",
+                                   marker=dict(color=LINE),
+                                   hovertemplate="%{y}: %{x:.3f}<extra></extra>"))
+            style(fig, "Feature importance (top 15, impurity decrease in the Random Forest)", 420)
+            fig.update_layout(hovermode="closest")
+            fig.update_yaxes(autorange="reversed")
+            st.plotly_chart(fig, width="stretch")
+            st.caption("How much each feature reduces impurity across the forest's splits. The 24 h sensor "
+                       "means and the error counts dominate, matching the EDA: each component moves one "
+                       "sensor and has its own error code.")

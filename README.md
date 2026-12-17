@@ -83,10 +83,13 @@ streamlit run dashboard/app.py   # then open http://localhost:8501 in your brows
 
 Needs a trained model (`python -m pdm.train`). It shows only the test period, hours the model never saw:
 
+- **Live monitor:** replays one machine's real hourly readings (1 hour per tick, press Play), starting
+  72 h before its riskiest hour. The gauge, the charts and the alert log update as the failure builds up.
 - **Fleet:** every machine at the chosen hour, riskiest first, with health level, speed command,
   prediction, expert check and the ground truth (what really failed within 24 h).
 - **Machine:** health gauge, speed, failure probability, sensor drift (z-scores), the actions and
   the rules that fired, and 7 days of failure probability and sensor history with the normal band.
+- **Analytics:** validation and test scores, scores per class, confusion matrix and feature importance.
 
 Use another settings file with `PDM_PARAMS=path/to/params.yaml streamlit run dashboard/app.py`.
 

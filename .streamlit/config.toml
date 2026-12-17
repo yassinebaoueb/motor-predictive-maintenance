@@ -1,0 +1,11 @@
+# Dark "control room" theme for the dashboard (streamlit run dashboard/app.py)
+[theme]
+base = "dark"
+primaryColor = "#338ced"
+backgroundColor = "#0f1216"
+secondaryBackgroundColor = "#181c22"
+textColor = "#e8eaed"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false

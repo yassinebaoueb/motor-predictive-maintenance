@@ -114,3 +114,6 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | st.cache_data / st.cache_resource | Streamlit caching: load the data and the model once, reuse them on every rerun. |
 | Gauge | Dial chart showing one value on a scale with coloured zones (here health: critical, warning, healthy). |
 | Ground truth | What really happened (the real failures), used to check the model's predictions. |
+| Replay | Playing recorded data back in order, hour by hour, as if it were arriving live. |
+| Fragment (st.fragment) | Part of a Streamlit page that reruns on its own timer without reloading the whole page. |
+| Confusion matrix | Table of true class (rows) against predicted class (columns); the diagonal holds the correct predictions. |

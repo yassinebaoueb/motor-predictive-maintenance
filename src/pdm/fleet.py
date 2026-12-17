@@ -57,3 +57,55 @@ def failures_between(failures: pd.DataFrame | None, machine_id: int, start, end)
     f = failures[(failures["machineID"] == machine_id)
                  & (failures["datetime"] > pd.Timestamp(start)) & (failures["datetime"] <= pd.Timestamp(end))]
     return f[["datetime", "failure"]].reset_index(drop=True)
+
+
+# ---------- live replay: stream the real hourly data of one machine ----------
+
+def machine_risk_peak(bundle: dict, df: pd.DataFrame, machine_id: int) -> pd.Timestamp:
+    """Hour of the highest failure probability of one machine (first one if several)."""
+    rows = df[df["machineID"] == machine_id]
+    return rows.loc[failure_probability(bundle, rows).idxmax(), "datetime"]
+
+
+def replay_start(bundle: dict, df: pd.DataFrame, machine_id: int, hours_before: int = 72) -> pd.Timestamp:
+    """Where a replay begins: `hours_before` hours before the machine's riskiest hour, so the viewer
+    watches the failure build up. The peak is searched after the first `2 * hours_before` hours,
+    so the charts already have history when the replay starts."""
+    rows = df[df["machineID"] == machine_id]
+    first = rows["datetime"].min()
+    later = rows[rows["datetime"] >= first + pd.Timedelta(hours=2 * hours_before)]
+    peak = machine_risk_peak(bundle, later if not later.empty else rows, machine_id)
+    return max(first, peak - pd.Timedelta(hours=hours_before))
+
+
+def assess_machine(bundle: dict, df: pd.DataFrame, machine_id: int, at,
+                   fuzzy: FuzzyHealth | None = None) -> dict | None:
+    """Full assessment (classifier, fuzzy, expert) of one machine's latest reading at or before `at`."""
+    snap = fleet_snapshot(bundle, df[df["machineID"] == machine_id], at, fuzzy)
+    return None if snap.empty else snap.iloc[0].to_dict()
+
+
+SEVERITY = {"healthy": 0, "warning": 1, "critical": 2}
+
+
+def detect_alerts(prev: dict | None, curr: dict) -> list[dict]:
+    """Events worth logging when a machine moves from reading `prev` to reading `curr`:
+    health level change, new failure prediction, new actions. Each event has a severity level."""
+    events = []
+    level = curr["level"]
+    if prev is None:
+        if level != "healthy":
+            text = f"monitoring started: health {level} ({curr['health']:.0f} %)"
+            events.append({"level": level, "text": text})
+        return events
+    if level != prev["level"]:
+        worse = SEVERITY[level] > SEVERITY[prev["level"]]
+        verb = "dropped" if worse else "recovered"
+        events.append({"level": level, "text": f"health {verb} to {level} ({curr['health']:.0f} %)"})
+    if curr["prediction"] != prev["prediction"] and curr["prediction"] != "none":
+        events.append({"level": "critical" if level == "critical" else "warning",
+                       "text": f"model predicts {curr['prediction']} failure within 24 h "
+                               f"(p = {curr['failure_prob']:.0%}, expert check: {curr['status']})"})
+    for action in sorted(set(curr["actions"]) - set(prev["actions"])):
+        events.append({"level": level, "text": f"action: {action}"})
+    return events
