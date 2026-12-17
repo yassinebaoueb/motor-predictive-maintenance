@@ -31,3 +31,11 @@ model:
 output:
   model_path: models/model.joblib
   metrics_path: models/metrics.json
+
+# Simulated motor rig (src/pdm/rig.py): python -m pdm.rig_models
+rig:
+  n_per_state: {train: 300, val: 150, test: 150}
+  seeds: {train: 0, val: 1, test: 2}
+  tree_depths: [3, 4, 5, 6, 8, 10]
+  model_path: models/rig_model.joblib
+  metrics_path: models/rig_metrics.json

@@ -128,3 +128,13 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | Silhouette score | From -1 to 1: how close a point is to its own cluster compared with the nearest other one. |
 | Anomaly detection | Flagging data that does not look like normal behaviour, here hours outside the normal cluster. |
 | Lead time (warning time) | Hours between the first alarm and the real failure. |
+| Sampling rate | How many measurements per second a sensor takes (here 1,024 Hz). |
+| Window | A fixed slice of signal (here 1 s = 1,024 samples) on which features are computed. |
+| RMS (root mean square) | The "energy" level of a signal: square root of the mean of the squared values. |
+| Crest factor | Peak divided by RMS; high when the signal has sharp shocks. |
+| Kurtosis | How spiky a signal is: 1.5 for a pure sine, 3 for random noise, higher with impacts. |
+| FFT (fast Fourier transform) | Turns a signal into its frequencies: how much of each frequency it contains. |
+| Frequency band | A range of frequencies (e.g. 15-35 Hz) whose energy is used as one feature. |
+| 1x, 2x (orders) | Multiples of the running speed: 1x = once per revolution, 2x = twice per revolution. |
+| Imbalance / misalignment / looseness | Classic motor faults that raise 1x, 2x, and many harmonics respectively. |
+| Adjusted Rand index | Agreement between two groupings, 1 = identical, 0 = no better than random. |
