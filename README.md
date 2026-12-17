@@ -75,6 +75,7 @@ Settings (split dates, model, hyperparameters) live in `params.yaml`. Results go
 python -m pdm.monitor -n 3   # the 3 riskiest test hours: prediction, fuzzy health, speed, expert explanation
 python -m pdm.analysis       # PCA: variance kept, what each component is, failure hours vs normal
 python -m pdm.anomaly        # K-Means without labels: clusters found, failures caught vs Random Forest
+python -m pdm.rig_models     # simulated motor rig: Decision Tree for the ESP32, Random Forest, K-Means
 ```
 
 **Dashboard (Streamlit):**

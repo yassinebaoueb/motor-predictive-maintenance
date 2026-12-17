@@ -1,0 +1,170 @@
+{
+  "windows": {
+    "train": 1800,
+    "val": 900,
+    "test": 900
+  },
+  "tree_depths": [
+    {
+      "max_depth": 3,
+      "nodes": 9,
+      "val_macro_f1": 0.7722
+    },
+    {
+      "max_depth": 4,
+      "nodes": 11,
+      "val_macro_f1": 0.9744
+    },
+    {
+      "max_depth": 5,
+      "nodes": 13,
+      "val_macro_f1": 0.9797
+    },
+    {
+      "max_depth": 6,
+      "nodes": 17,
+      "val_macro_f1": 0.9809
+    },
+    {
+      "max_depth": 8,
+      "nodes": 31,
+      "val_macro_f1": 0.9798
+    },
+    {
+      "max_depth": 10,
+      "nodes": 47,
+      "val_macro_f1": 0.9787
+    }
+  ],
+  "tree": {
+    "max_depth": 5,
+    "nodes": 13,
+    "test": {
+      "macro_f1": 0.9833,
+      "macro_precision": 0.9842,
+      "macro_recall": 0.9833,
+      "per_class": {
+        "friction": {
+          "precision": 1.0,
+          "recall": 0.9933333333333333,
+          "f1-score": 0.9966555183946488,
+          "support": 150.0
+        },
+        "imbalance": {
+          "precision": 0.9868421052631579,
+          "recall": 1.0,
+          "f1-score": 0.9933774834437086,
+          "support": 150.0
+        },
+        "looseness": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 150.0
+        },
+        "misalignment": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 150.0
+        },
+        "normal": {
+          "precision": 0.9254658385093167,
+          "recall": 0.9933333333333333,
+          "f1-score": 0.9581993569131833,
+          "support": 150.0
+        },
+        "overload": {
+          "precision": 0.9927536231884058,
+          "recall": 0.9133333333333333,
+          "f1-score": 0.9513888888888888,
+          "support": 150.0
+        },
+        "accuracy": 0.9833333333333333,
+        "macro avg": {
+          "precision": 0.9841769278268133,
+          "recall": 0.9833333333333333,
+          "f1-score": 0.9832702079400715,
+          "support": 900.0
+        },
+        "weighted avg": {
+          "precision": 0.9841769278268133,
+          "recall": 0.9833333333333333,
+          "f1-score": 0.9832702079400714,
+          "support": 900.0
+        }
+      }
+    }
+  },
+  "random_forest": {
+    "test": {
+      "macro_f1": 0.9867,
+      "macro_precision": 0.9874,
+      "macro_recall": 0.9867,
+      "per_class": {
+        "friction": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 150.0
+        },
+        "imbalance": {
+          "precision": 1.0,
+          "recall": 0.9933333333333333,
+          "f1-score": 0.9966555183946488,
+          "support": 150.0
+        },
+        "looseness": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 150.0
+        },
+        "misalignment": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1-score": 1.0,
+          "support": 150.0
+        },
+        "normal": {
+          "precision": 0.93125,
+          "recall": 0.9933333333333333,
+          "f1-score": 0.9612903225806452,
+          "support": 150.0
+        },
+        "overload": {
+          "precision": 0.9929078014184397,
+          "recall": 0.9333333333333333,
+          "f1-score": 0.9621993127147767,
+          "support": 150.0
+        },
+        "accuracy": 0.9866666666666667,
+        "macro avg": {
+          "precision": 0.98735963356974,
+          "recall": 0.9866666666666667,
+          "f1-score": 0.9866908589483451,
+          "support": 900.0
+        },
+        "weighted avg": {
+          "precision": 0.98735963356974,
+          "recall": 0.9866666666666667,
+          "f1-score": 0.9866908589483452,
+          "support": 900.0
+        }
+      }
+    }
+  },
+  "kmeans": {
+    "k": 6,
+    "silhouette": {
+      "2": 0.2905831117487052,
+      "3": 0.27503606712686113,
+      "4": 0.34416039982112817,
+      "5": 0.39636880530828245,
+      "6": 0.40050291731923215,
+      "7": 0.35356373530526747,
+      "8": 0.3374200776312695
+    },
+    "test_adjusted_rand": 0.6602306078037508
+  }
+}
