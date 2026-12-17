@@ -49,7 +49,6 @@ def run(params: dict, rebuild_features: bool = False) -> dict:
 
     metrics = {
         "model": params["model"],
-        "train_seconds": train_seconds,
         "validation": evaluate(model, val[features], val[LABEL]),
         "test": evaluate(model, test[features], test[LABEL]),
     }
@@ -61,6 +60,8 @@ def run(params: dict, rebuild_features: bool = False) -> dict:
     with open(out["metrics_path"], "w", encoding="utf-8") as f:
         json.dump(metrics, f, indent=2)
 
+    # Training time changes on every run, so it is printed, not saved: retraining keeps metrics.json stable.
+    print(f"trained in {train_seconds} s")
     print(f"validation macro F1: {metrics['validation']['macro_f1']}")
     print(f"test macro F1:       {metrics['test']['macro_f1']}")
     print(f"saved {out['model_path']} and {out['metrics_path']}")

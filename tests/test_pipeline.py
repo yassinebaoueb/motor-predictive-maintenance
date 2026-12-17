@@ -2,36 +2,14 @@
 
 import json
 
-import numpy as np
 import pandas as pd
 
-from pdm.data import SENSORS, csv_path
 from pdm.monitor import assess
 from pdm.predict import load_bundle, predict
 from pdm.train import run
 
 
-def write_fake_raw(raw_dir):
-    rng = np.random.default_rng(0)
-    hours = pd.date_range("2015-01-01", "2015-12-31", freq="h")
-    tel = pd.concat(
-        pd.DataFrame({"datetime": hours, "machineID": m,
-                      **{s: rng.normal(100, 10, len(hours)) for s in SENSORS}})
-        for m in [1, 2]
-    )
-    fail_times = pd.date_range("2015-01-15", "2015-12-15", freq="10D")
-    comps = [f"comp{i % 4 + 1}" for i in range(len(fail_times))]
-    failures = pd.DataFrame({"datetime": fail_times, "machineID": 1, "failure": comps})
-    errors = pd.DataFrame({"datetime": fail_times - pd.Timedelta(hours=5), "machineID": 1,
-                           "errorID": [f"error{i % 5 + 1}" for i in range(len(fail_times))]})
-    maint = failures.rename(columns={"failure": "comp"})
-    machines = pd.DataFrame({"machineID": [1, 2], "model": ["model1", "model3"], "age": [10, 5]})
-    for name, df in [("telemetry", tel), ("errors", errors), ("maint", maint),
-                     ("failures", failures), ("machines", machines)]:
-        df.to_csv(csv_path(raw_dir, name), index=False)
-
-
-def test_pipeline_trains_saves_and_predicts(tmp_path):
+def test_pipeline_trains_saves_and_predicts(tmp_path, write_fake_raw):
     write_fake_raw(tmp_path)
     params = {
         "data": {"raw_dir": str(tmp_path), "features_path": str(tmp_path / "features.parquet")},

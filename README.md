@@ -32,7 +32,8 @@ MPU6050 + ACS712 ──> Arduino Uno ──USB serial──> Python (laptop)
 
 ```
 src/pdm/            Python package: data, features, split, models, evaluate, train, predict,
-                    health (fuzzy), expert (forward chaining), monitor (joins the three)
+                    health (fuzzy), expert (forward chaining), monitor (joins the three),
+                    fleet (fleet and machine views for the dashboard)
 params.yaml         every setting of the training pipeline
 models/             trained model (model.joblib, not committed) and metrics.json
 notebooks/          Colab notebooks: EDA + cleaning, models, fuzzy + expert, rig data
@@ -73,6 +74,21 @@ Settings (split dates, model, hyperparameters) live in `params.yaml`. Results go
 ```bash
 python -m pdm.monitor -n 3   # the 3 riskiest test hours: prediction, fuzzy health, speed, expert explanation
 ```
+
+**Dashboard (Streamlit):**
+
+```bash
+streamlit run dashboard/app.py   # then open http://localhost:8501 in your browser
+```
+
+Needs a trained model (`python -m pdm.train`). It shows only the test period, hours the model never saw:
+
+- **Fleet:** every machine at the chosen hour, riskiest first, with health level, speed command,
+  prediction, expert check and the ground truth (what really failed within 24 h).
+- **Machine:** health gauge, speed, failure probability, sensor drift (z-scores), the actions and
+  the rules that fired, and 7 days of failure probability and sensor history with the normal band.
+
+Use another settings file with `PDM_PARAMS=path/to/params.yaml streamlit run dashboard/app.py`.
 
 ## Hardware (about 70-90 TND, bought in Tunisia)
 
