@@ -18,6 +18,7 @@ from pdm.data import ensure_raw, load_raw
 from pdm.evaluate import evaluate
 from pdm.features import LABEL, build_features, feature_columns
 from pdm.models import build_model
+from pdm.monitor import sensor_baseline
 from pdm.split import time_split, undersample
 
 
@@ -55,7 +56,8 @@ def run(params: dict, rebuild_features: bool = False) -> dict:
 
     out = params["output"]
     Path(out["model_path"]).parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump({"model": model, "features": features, "params": params}, out["model_path"])
+    bundle = {"model": model, "features": features, "baseline": sensor_baseline(train), "params": params}
+    joblib.dump(bundle, out["model_path"])
     with open(out["metrics_path"], "w", encoding="utf-8") as f:
         json.dump(metrics, f, indent=2)
 

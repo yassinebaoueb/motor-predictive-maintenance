@@ -31,7 +31,8 @@ MPU6050 + ACS712 ──> Arduino Uno ──USB serial──> Python (laptop)
 ## Repository layout
 
 ```
-src/pdm/            Python package: data, features, split, models, evaluate, train, predict
+src/pdm/            Python package: data, features, split, models, evaluate, train, predict,
+                    health (fuzzy), expert (forward chaining), monitor (joins the three)
 params.yaml         every setting of the training pipeline
 models/             trained model (model.joblib, not committed) and metrics.json
 notebooks/          Colab notebooks: EDA + cleaning, models, fuzzy + expert, rig data
@@ -66,6 +67,12 @@ python -m pdm.train --rebuild-features  # recompute the feature table after chan
 ```
 
 Settings (split dates, model, hyperparameters) live in `params.yaml`. Results go to `models/metrics.json`.
+
+**Health score and diagnosis:**
+
+```bash
+python -m pdm.monitor -n 3   # the 3 riskiest test hours: prediction, fuzzy health, speed, expert explanation
+```
 
 ## Hardware (about 70-90 TND, bought in Tunisia)
 

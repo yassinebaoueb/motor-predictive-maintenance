@@ -14,6 +14,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning:skfuzzy.*"]
 
 [tool.ruff]
 line-length = 110

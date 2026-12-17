@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from pdm.data import SENSORS, csv_path
+from pdm.monitor import assess
 from pdm.predict import load_bundle, predict
 from pdm.train import run
 
@@ -51,3 +52,7 @@ def test_pipeline_trains_saves_and_predicts(tmp_path):
     bundle = load_bundle(tmp_path / "model.joblib")
     df = pd.read_parquet(tmp_path / "features.parquet")
     assert len(predict(bundle, df.head(10))) == 10
+
+    report = assess(bundle, df.head(5))
+    assert report["health"].between(0, 100).all()
+    assert set(report["level"]) <= {"healthy", "warning", "critical"}
