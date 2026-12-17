@@ -1,0 +1,82 @@
+"""The fleet views and the Streamlit dashboard, on the tiny fake dataset."""
+
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from pdm.data import csv_path
+from pdm.fleet import failures_between, fleet_snapshot, level_counts, machine_history
+from pdm.predict import load_bundle
+
+APP = Path(__file__).resolve().parents[1] / "dashboard" / "app.py"
+
+
+@pytest.fixture(scope="module")
+def project(trained_project):
+    params_path, params = trained_project
+    bundle = load_bundle(params["output"]["model_path"])
+    df = pd.read_parquet(params["data"]["features_path"])
+    return params_path, params, bundle, df
+
+
+def test_snapshot_has_one_assessed_row_per_machine(project):
+    _, _, bundle, df = project
+    at = pd.Timestamp("2015-10-01 12:00")
+    snap = fleet_snapshot(bundle, df, at)
+    assert sorted(snap["machineID"]) == sorted(df["machineID"].unique())
+    assert (snap["datetime"] <= at).all()
+    assert snap["failure_prob"].is_monotonic_decreasing
+    assert {"health", "level", "speed", "actions", "explanation", "actual"} <= set(snap.columns)
+
+
+def test_snapshot_never_uses_future_readings(project):
+    _, _, bundle, df = project
+    at = pd.Timestamp("2015-10-01 12:00")
+    snap = fleet_snapshot(bundle, df, at)
+    assert (snap["datetime"] == at).all()
+
+
+def test_snapshot_before_any_data_is_empty(project):
+    _, _, bundle, df = project
+    assert fleet_snapshot(bundle, df, "2000-01-01").empty
+
+
+def test_history_covers_the_window_of_one_machine(project):
+    _, _, bundle, df = project
+    end = pd.Timestamp("2015-10-01 12:00")
+    h = machine_history(bundle, df, 1, end, hours=48)
+    assert len(h) == 48
+    assert h["datetime"].max() == end
+    assert h["datetime"].is_monotonic_increasing
+    assert h["failure_prob"].between(0, 1).all()
+    assert {"volt_z", "prediction", "actual"} <= set(h.columns)
+
+
+def test_level_counts_has_all_levels():
+    counts = level_counts(pd.DataFrame({"level": ["critical", "critical", "healthy"]}))
+    assert counts == {"critical": 2, "warning": 0, "healthy": 1}
+
+
+def test_failures_between_keeps_one_machine_and_window(project):
+    _, params, _, _ = project
+    failures = pd.read_csv(csv_path(params["data"]["raw_dir"], "failures"), parse_dates=["datetime"])
+    f = failures_between(failures, 1, "2015-09-01", "2015-10-01")
+    assert len(f) == 3
+    assert failures_between(failures, 2, "2015-09-01", "2015-10-01").empty
+    assert failures_between(None, 1, "2015-09-01", "2015-10-01").empty
+
+
+def test_dashboard_runs_without_error(project, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    params_path, _, _, df = project
+    monkeypatch.setenv("PDM_PARAMS", str(params_path))
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    assert not at.exception
+    assert len(at.tabs) == 2
+    assert at.selectbox[0].value in set(df["machineID"])
+
+    # move the time slider to another hour of the test period: the page must redraw without error
+    at.slider[0].set_value(pd.Timestamp("2015-10-01 12:00").to_pydatetime()).run()
+    assert not at.exception

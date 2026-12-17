@@ -109,3 +109,8 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | Forward chaining | Start from the known facts, fire every rule whose conditions hold, repeat until nothing new is found. |
 | z-score | How many standard deviations a value is from the normal mean; above 1 means clearly unusual. |
 | predict_proba | The probability the model gives to each class, not only the winning class. |
+| Dashboard | A page that shows the state of the system at a glance, here the health of every machine. |
+| Streamlit | Python library that turns a script into a web app; the page reruns the script on every click. |
+| st.cache_data / st.cache_resource | Streamlit caching: load the data and the model once, reuse them on every rerun. |
+| Gauge | Dial chart showing one value on a scale with coloured zones (here health: critical, warning, healthy). |
+| Ground truth | What really happened (the real failures), used to check the model's predictions. |
