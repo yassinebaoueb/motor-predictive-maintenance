@@ -74,6 +74,7 @@ Settings (split dates, model, hyperparameters) live in `params.yaml`. Results go
 ```bash
 python -m pdm.monitor -n 3   # the 3 riskiest test hours: prediction, fuzzy health, speed, expert explanation
 python -m pdm.analysis       # PCA: variance kept, what each component is, failure hours vs normal
+python -m pdm.anomaly        # K-Means without labels: clusters found, failures caught vs Random Forest
 ```
 
 **Dashboard (Streamlit):**
@@ -86,12 +87,14 @@ Needs a trained model (`python -m pdm.train`). It shows only the test period, ho
 
 - **Live monitor:** replays one machine's real hourly readings (1 hour per tick, press Play), starting
   72 h before its riskiest hour. The gauge, the charts and the alert log update as the failure builds up.
+  K-Means (fitted without labels) shows the current cluster and logs when the machine leaves the normal one.
 - **Fleet:** every machine at the chosen hour, riskiest first, with health level, speed command,
   prediction, expert check and the ground truth (what really failed within 24 h).
 - **Machine:** health gauge, speed, failure probability, sensor drift (z-scores), the actions and
   the rules that fired, and 7 days of failure probability and sensor history with the normal band.
 - **Analytics:** validation and test scores, scores per class, confusion matrix, feature importance,
-  and a PCA section (scree plot, what each component is made of, failure hours vs normal hours).
+  a PCA section (scree plot, what each component is made of, failure hours vs normal hours) and a
+  K-Means section (elbow, silhouette, the clusters found without labels, comparison with the Random Forest).
 
 Use another settings file with `PDM_PARAMS=path/to/params.yaml streamlit run dashboard/app.py`.
 

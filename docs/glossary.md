@@ -121,3 +121,10 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | Explained variance | Share of the data's total spread kept by one principal component. |
 | Scree plot | Bar chart of the explained variance per component, used to choose how many components to keep. |
 | Loading | Weight of one original feature in one principal component; large weights tell what the component means. |
+| K-Means | Unsupervised algorithm that splits the data into k groups (clusters) around k centres, without labels. |
+| Centroid | Centre of a cluster: the mean of all the points assigned to it. |
+| Inertia | Sum of squared distances from each point to its centroid; always drops when k grows. |
+| Elbow method | Choose k where the inertia stops dropping fast (the bend of the curve). |
+| Silhouette score | From -1 to 1: how close a point is to its own cluster compared with the nearest other one. |
+| Anomaly detection | Flagging data that does not look like normal behaviour, here hours outside the normal cluster. |
+| Lead time (warning time) | Hours between the first alarm and the real failure. |

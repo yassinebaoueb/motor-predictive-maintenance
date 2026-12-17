@@ -20,6 +20,7 @@ import streamlit as st
 
 from pdm.analysis import class_separation, fit_pca, projection_sample
 from pdm.analytics import confusion_table, feature_importance, per_class_scores
+from pdm.anomaly import choose_k, compare, fit_detector
 from pdm.config import load_params
 from pdm.data import COMPONENTS, SENSORS, csv_path
 from pdm.features import LABEL, NO_FAILURE, feature_columns
@@ -34,7 +35,7 @@ from pdm.fleet import (
 )
 from pdm.health import HEALTHY_MIN, WARNING_MIN, FuzzyHealth
 from pdm.monitor import failure_probability
-from pdm.predict import load_bundle
+from pdm.predict import load_bundle, predict
 from pdm.split import time_split
 
 # ---------- look ----------
@@ -132,6 +133,30 @@ def get_pca(features_path: str, split: tuple):
     train, _, test_df = time_split(df, *split)
     result = fit_pca(train, feature_columns(df))
     return result, projection_sample(result, test_df, n_components=6)
+
+
+@st.cache_resource(show_spinner="Fitting K-Means on the training period (no labels)...")
+def get_detector(features_path: str, split: tuple):
+    df = pd.read_parquet(features_path)
+    train, _, _ = time_split(df, *split)
+    return fit_detector(train)
+
+
+@st.cache_data(show_spinner="Trying k = 2 to 8 (elbow + silhouette)...")
+def get_k_scores(features_path: str, split: tuple) -> pd.DataFrame:
+    df = pd.read_parquet(features_path)
+    train, _, _ = time_split(df, *split)
+    return choose_k(train)
+
+
+@st.cache_data(show_spinner="Comparing K-Means with the Random Forest on the test period...")
+def get_anomaly_report(model_path: str, features_path: str, split: tuple, _bundle: dict, _test: pd.DataFrame):
+    det = get_detector(features_path, split)
+    modes = det.mode(_test)
+    crosstab = pd.crosstab(modes, _test[LABEL], normalize="columns")
+    rf = predict(_bundle, _test) != NO_FAILURE
+    table = compare(_test, {"K-Means (no labels)": det.is_anomaly(_test), "Random Forest (labels)": rf})
+    return crosstab, table
 
 
 @st.cache_data
@@ -278,6 +303,9 @@ bundle = get_bundle(model_path)
 test = get_test(params["data"]["features_path"], params["split"]["test_start"])
 failures = get_failures(params["data"]["raw_dir"])
 metrics = get_metrics(params["output"]["metrics_path"])
+FEATURES_PATH = params["data"]["features_path"]
+SPLIT = (params["split"]["val_start"], params["split"]["test_start"], params["split"]["gap_hours"])
+detector = get_detector(FEATURES_PATH, SPLIT)
 
 first, last = test["datetime"].min().to_pydatetime(), test["datetime"].max().to_pydatetime()
 test_f1 = f"test macro F1 {metrics['test']['macro_f1']:.3f}" if metrics else "no metrics.json"
@@ -332,6 +360,9 @@ with live_tab:
         if row is None:
             st.info("No reading for this machine yet.")
             return
+        cur = test[(test["machineID"] == m) & (test["datetime"] == row["datetime"])]
+        row["anomaly_mode"] = detector.mode(cur).iloc[0]
+        row["anomaly_score"] = float(detector.score(cur).iloc[0])
         if s.live_prev is None or s.live_prev["datetime"] != row["datetime"]:
             for e in detect_alerts(s.live_prev, row):
                 s.live_log.insert(0, {"time": row["datetime"], **e})
@@ -345,13 +376,16 @@ with live_tab:
         dot = '<span class="live-dot"></span>LIVE' if s.get("live_playing") else "⏸ PAUSED"
         st.markdown(f"{dot} &nbsp; **machine {m}** &nbsp; · &nbsp; {now:%Y-%m-%d %H:%M} &nbsp; "
                     f"{pill(row['level'])}", unsafe_allow_html=True)
-        k1, k2, k3, k4 = st.columns(4)
+        k1, k2, k3, k4, k5 = st.columns(5)
         delta = s.get("live_delta")
         shown_delta = f"{delta:+.0f} pts" if delta and abs(delta) >= 0.5 else None
         k1.metric("Health", f"{row['health']:.0f} %", shown_delta)
         k2.metric(f"Motor speed · {row['command']}", f"{row['speed']:.0f} %")
         k3.metric("Failure probability (24 h)", f"{row['failure_prob']:.0%}")
         k4.metric(f"Prediction · expert: {row['status']}", row["prediction"])
+        short = row["anomaly_mode"].replace(" high", " ↑").replace(" low", " ↓")
+        k5.metric(f"K-Means · score {row['anomaly_score']:.1f}", short,
+                  help="Cluster of the current hour, found without labels; score = distance from normal")
 
         g, p = st.columns([1, 2])
         g.plotly_chart(health_gauge(row["health"], row["level"]), width="stretch", key="live_gauge")
@@ -500,9 +534,7 @@ with analytics_tab:
 
         st.divider()
         st.markdown("##### PCA: how many directions does the data really have?")
-        split = params["split"]
-        pca, points = get_pca(params["data"]["features_path"],
-                              (split["val_start"], split["test_start"], split["gap_hours"]))
+        pca, points = get_pca(FEATURES_PATH, SPLIT)
         ev = pca.explained
         m1, m2, m3 = st.columns(3)
         m1.metric("Features", len(pca.features))
@@ -558,3 +590,76 @@ with analytics_tab:
                    "failure of that component. Distance = gap between the two centres, in normal-hour "
                    "spreads (above ~1 the failure hours stand apart). Try PC1-PC2 (pressure, vibration: "
                    "comp3, comp4) then PC3-PC4 (rotation, voltage: comp2, comp1).")
+
+        st.divider()
+        st.markdown("##### K-Means: finding unusual hours without the labels")
+        ks = get_k_scores(FEATURES_PATH, SPLIT)
+        crosstab, table = get_anomaly_report(model_path, FEATURES_PATH, SPLIT, bundle, test)
+        km_row, rf_row = table.iloc[0], table.iloc[1]
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Clusters (k)", detector.kmeans.n_clusters)
+        c2.metric("Failures caught · K-Means", km_row["failures caught"])
+        c3.metric("Median warning · K-Means vs RF",
+                  f"{km_row['median warning (h)']:.0f} h vs {rf_row['median warning (h)']:.0f} h")
+        c4.metric("False alarms · K-Means vs RF",
+                  f"{km_row['false alarm rate']:.0%} vs {rf_row['false alarm rate']:.0%}",
+                  help="Share of normal hours (no failure in the next 24 h) that were flagged")
+
+        e1, e2 = st.columns(2)
+        chosen = detector.kmeans.n_clusters
+        colors = ["#e76624" if k == chosen else LINE for k in ks["k"]]
+        fig = go.Figure(go.Scatter(x=ks["k"], y=ks["inertia"], mode="lines+markers",
+                                   line=dict(color=LINE, width=2), marker=dict(size=9, color=colors),
+                                   hovertemplate="k = %{x}: inertia %{y:,.0f}<extra></extra>"))
+        style(fig, "Elbow: inertia (spread inside the clusters)", 280)
+        fig.update_xaxes(title="k", dtick=1)
+        e1.plotly_chart(fig, width="stretch")
+        fig = go.Figure(go.Bar(x=ks["k"], y=ks["silhouette"], marker=dict(color=colors),
+                               hovertemplate="k = %{x}: silhouette %{y:.3f}<extra></extra>"))
+        style(fig, "Silhouette: how well separated the clusters are (higher = better)", 280)
+        fig.update_xaxes(title="k", dtick=1)
+        fig.update_yaxes(range=[0, 1])
+        e2.plotly_chart(fig, width="stretch")
+        st.caption(f"Orange = the k used. Silhouette stays near 0.57 up to k = {chosen} and collapses after: "
+                   "a 6th cluster only splits the normal hours. The elbow flattens at the same point.")
+
+        left, right = st.columns([1, 1.2])
+        with left:
+            prof = detector.profile()
+            st.markdown("**The clusters K-Means found** (centres = 24 h sensor means)")
+            one_decimal = st.column_config.NumberColumn(format="%.1f")
+            config = {s: one_decimal for s in SENSORS}
+            config["share"] = st.column_config.NumberColumn("share of hours", format="percent")
+            st.dataframe(prof, hide_index=True, width="stretch", column_config=config)
+            st.caption("No label was used: the names come from the sensor that moved most from the "
+                       "normal centre. Yet the 4 unusual clusters are exactly the 4 component signatures "
+                       "of the EDA.")
+        with right:
+            order = [m for m in prof["mode"] if m in crosstab.index]
+            ct = crosstab.reindex(order)
+            fig = go.Figure(go.Heatmap(z=ct.values, x=list(ct.columns), y=order,
+                                       colorscale=[[0, "#181c22"], [1, LINE]], zmin=0, zmax=1,
+                                       showscale=False,
+                                       text=[[f"{v:.0%}" for v in r] for r in ct.values],
+                                       texttemplate="%{text}", textfont=dict(size=12, color="#e8eaed"),
+                                       hovertemplate="true %{x} → cluster %{y}: %{text}<extra></extra>"))
+            style(fig, "Checked afterwards with the labels: where each true class lands (test period)", 300)
+            fig.update_layout(hovermode="closest")
+            fig.update_xaxes(title="true class (next 24 h)")
+            fig.update_yaxes(autorange="reversed")
+            st.plotly_chart(fig, width="stretch")
+
+        shown = table.drop(columns=["caught %"])
+        st.dataframe(shown, hide_index=True, width="stretch",
+                     column_config={
+                         "median warning (h)": st.column_config.NumberColumn(format="%.0f h"),
+                         "false alarm rate": st.column_config.NumberColumn("normal hours flagged",
+                                                                           format="%.3f"),
+                         "precision (hours)": st.column_config.NumberColumn(format="%.3f"),
+                         "alarms before a failure (<= 7 d)": st.column_config.NumberColumn(format="%.3f"),
+                     })
+        st.caption("Test period. K-Means catches every failure and warns earlier (the sensor drift "
+                   "starts 1-2 days before), but about 3 in 4 of its alarms are not followed by a failure "
+                   "within a week: a sensor can drift without breaking. The Random Forest, trained on the "
+                   "labels and the error codes, is almost never wrong. Use K-Means as an early 'watch' "
+                   "signal, the classifier for the decision.")
