@@ -97,7 +97,7 @@ def main() -> None:
         print(f"\nmachine {r.machineID} at {r.datetime}: predicted {r.prediction} ({r.status})")
         print(f"  failure prob {r.failure_prob} | health {r.health}% ({r.level})"
               f" | speed {r.speed}% ({r.command})")
-        print("  actions: " + ", ".join(r.actions))
+        print("  actions: " + (", ".join(r.actions) or "none"))
         for line in r.explanation:
             print("  - " + line)
 

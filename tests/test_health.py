@@ -40,3 +40,7 @@ def test_thresholds():
     assert health_level(50) == "warning"
     assert health_level(10) == "critical"
     assert speed_command(5) == "stop"
+
+
+def test_borderline_risk_is_a_warning_even_with_strong_drift(fuzzy):
+    assert fuzzy.score(0.5, 4.5, 2).level == "warning"

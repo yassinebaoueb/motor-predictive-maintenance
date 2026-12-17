@@ -75,10 +75,11 @@ def _build_system() -> ctrl.ControlSystem:
     speed["reduced"] = fuzz.trimf(speed.universe, [40, 60, 80])
     speed["full"] = fuzz.trapmf(speed.universe, [70, 90, 100, 100])
 
+    # "critical" is reserved for a high failure probability from the classifier: sensor drift
+    # and error codes alone can lower health to "poor" (warning) but never to critical.
     rules = [
         ctrl.Rule(prob["high"], (health["critical"], speed["stop"])),
-        ctrl.Rule(prob["medium"] & dev["severe"], (health["critical"], speed["slow"])),
-        ctrl.Rule(prob["medium"] & ~dev["severe"], (health["poor"], speed["slow"])),
+        ctrl.Rule(prob["medium"], (health["poor"], speed["slow"])),
         ctrl.Rule(prob["low"] & dev["normal"] & err["none"], (health["good"], speed["full"])),
         ctrl.Rule(prob["low"] & err["some"], (health["fair"], speed["full"])),
         ctrl.Rule(prob["low"] & dev["elevated"], (health["fair"], speed["reduced"])),
