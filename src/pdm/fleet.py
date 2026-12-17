@@ -90,14 +90,25 @@ SEVERITY = {"healthy": 0, "warning": 1, "critical": 2}
 
 def detect_alerts(prev: dict | None, curr: dict) -> list[dict]:
     """Events worth logging when a machine moves from reading `prev` to reading `curr`:
-    health level change, new failure prediction, new actions. Each event has a severity level."""
+    health level change, new failure prediction, new actions, and (if the readings carry an
+    'anomaly_mode') K-Means leaving or re-entering the normal cluster. Each event has a severity level."""
     events = []
     level = curr["level"]
+    mode = curr.get("anomaly_mode")
     if prev is None:
         if level != "healthy":
             text = f"monitoring started: health {level} ({curr['health']:.0f} %)"
             events.append({"level": level, "text": text})
+        if mode not in (None, "normal"):
+            events.append({"level": "warning", "text": f"K-Means: unusual pattern, {mode}"})
         return events
+    if mode is not None and mode != prev.get("anomaly_mode"):
+        if mode == "normal":
+            events.append({"level": "healthy", "text": "K-Means: back in the normal cluster"})
+        else:
+            score = curr.get("anomaly_score", float("nan"))
+            text = f"K-Means: unusual pattern, {mode} (score {score:.1f})"
+            events.append({"level": "warning", "text": text})
     if level != prev["level"]:
         worse = SEVERITY[level] > SEVERITY[prev["level"]]
         verb = "dropped" if worse else "recovered"

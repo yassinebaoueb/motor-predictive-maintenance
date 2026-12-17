@@ -123,3 +123,13 @@ def test_no_alert_when_nothing_changes():
     assert detect_alerts(r, dict(r)) == []
     assert detect_alerts(None, _reading("healthy")) == []
     assert "recovered" in detect_alerts(_reading("critical"), _reading("healthy"))[0]["text"]
+
+
+def test_alerts_when_k_means_leaves_and_reenters_the_normal_cluster():
+    normal = {**_reading("healthy"), "anomaly_mode": "normal", "anomaly_score": 0.8}
+    drift = {**normal, "anomaly_mode": "pressure high", "anomaly_score": 4.2}
+    out = detect_alerts(normal, drift)
+    assert out == [{"level": "warning", "text": "K-Means: unusual pattern, pressure high (score 4.2)"}]
+    assert "back in the normal cluster" in detect_alerts(drift, normal)[0]["text"]
+    assert detect_alerts(drift, dict(drift)) == []
+    assert "pressure high" in detect_alerts(None, drift)[0]["text"]
