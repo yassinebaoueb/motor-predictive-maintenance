@@ -149,3 +149,9 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | Order tracking | Measuring vibration in multiples of the running speed (orders) instead of fixed Hz, so bands follow the motor when it slows down. |
 | Commutator ripple | Small current pulses of a brushed DC motor, one per commutator segment: their frequency gives the speed without a sensor. |
 | Hysteresis (hold time) | Waiting before reversing a decision, to avoid switching back and forth. |
+| Data stream | Data sent continuously as it is produced, here one line per 1 s window from the ESP32 to the PC. |
+| Serial port (UART over USB) | The ESP32's link to the PC through its USB cable; the speed is in baud (bits per second). |
+| Base64 | A way to write binary data (the int16 samples) as plain text so it fits in a text line. |
+| Calibration | Measuring a sensor's offset or a motor's constant (current zero, ripples per turn) once, before use. |
+| Aliasing | A frequency above half the sampling rate shows up as a false lower frequency; a low-pass filter prevents it. |
+| Domain shift (sim-to-real gap) | A model trained on simulated data meets real data that looks different, so it must be retrained or adapted. |

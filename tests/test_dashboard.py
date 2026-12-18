@@ -82,7 +82,7 @@ def test_dashboard_runs_without_error(project, monkeypatch):
     monkeypatch.setenv("PDM_PARAMS", str(params_path))
     at = AppTest.from_file(str(APP), default_timeout=120).run()
     assert not at.exception
-    assert len(at.tabs) == 4
+    assert len(at.tabs) == 5
     assert at.selectbox[0].value in set(df["machineID"])
 
     # press Play: the live fragment advances one hour per run
@@ -90,8 +90,17 @@ def test_dashboard_runs_without_error(project, monkeypatch):
     assert not at.exception
 
     # move the time slider to another hour of the test period: the page must redraw without error
-    at.slider[0].set_value(pd.Timestamp("2015-10-01 12:00").to_pydatetime()).run()
+    at.sidebar.slider[0].set_value(pd.Timestamp("2015-10-01 12:00").to_pydatetime()).run()
     assert not at.exception
+
+    # motor rig tab: pick a fault, play (one ESP32 step per run), then RESET
+    at.selectbox(key="rig_fault").set_value("misalignment").run()
+    at.slider(key="rig_sev").set_value(1.0).run()
+    at.button(key="rig_play").click().run()
+    assert not at.exception
+    at.button(key="rig_reset").click().run()
+    assert not at.exception
+    assert at.selectbox(key="rig_fault").value == "normal"  # RESET = the fault was fixed
 
 
 def test_replay_starts_before_the_riskiest_hour(project):

@@ -90,6 +90,12 @@ def simulate_window(state: str, rng: np.random.Generator, severity: float | None
     return {"state": state, "severity": sev, "speed_factor": sf, "rpm": rpm, "vib": vib, "cur": cur}
 
 
+def simulate_stopped(rng: np.random.Generator) -> dict:
+    """A stopped motor: sensor noise only, no current (same as pdm_simulate_stopped in C)."""
+    return {"state": "stopped", "severity": 0.0, "speed_factor": 0.0, "rpm": 0.0,
+            "vib": rng.normal(0, 0.01, N), "cur": rng.normal(0, 0.03, N)}
+
+
 def running_speed_hz(cur: np.ndarray, fs: int = FS) -> float:
     """Revolutions per second from the commutator ripple of the current (biggest peak / 7)."""
     spec = np.abs(np.fft.rfft((cur - cur.mean()) * np.hanning(len(cur))))

@@ -2,6 +2,7 @@
 #include "pdm_core.h"
 
 #include <math.h>
+#include <stdio.h>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -240,4 +241,58 @@ void pdm_simulate(int state, float sev, float speed_factor, pdm_rng *r, float *v
     cur[i] = current + 0.05f * current * sinf(2.0f * (float)M_PI * 7 * f * t) + 0.03f * pdm_gauss(r);
     if (state == S_IMBALANCE || state == S_MISALIGNMENT) cur[i] += 0.03f * sev * sinf(2.0f * (float)M_PI * f * t);
   }
+}
+
+void pdm_simulate_stopped(pdm_rng *r, float *vib, float *cur) {
+  for (int i = 0; i < PDM_N; i++) {
+    vib[i] = 0.01f * pdm_gauss(r);
+    cur[i] = 0.03f * pdm_gauss(r);
+  }
+}
+
+/* ---------- stream line ---------- */
+
+static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static int b64_samples(char *out, const float *x, float scale) {
+  unsigned char b[3];
+  int n = 0, k = 0;
+  for (int i = 0; i < PDM_N; i++) {
+    float v = x[i] * scale;
+    int16_t q = (int16_t)(v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : (v < 0 ? v - 0.5f : v + 0.5f));
+    unsigned char bytes[2] = {(unsigned char)(q & 0xFF), (unsigned char)((uint16_t)q >> 8)};
+    for (int j = 0; j < 2; j++) {
+      b[k++] = bytes[j];
+      if (k == 3) {
+        out[n++] = B64[b[0] >> 2];
+        out[n++] = B64[((b[0] & 3) << 4) | (b[1] >> 4)];
+        out[n++] = B64[((b[1] & 15) << 2) | (b[2] >> 6)];
+        out[n++] = B64[b[2] & 63];
+        k = 0;
+      }
+    }
+  }
+  if (k) { /* 2,048 bytes = 682 x 3 + 2: one padded group */
+    if (k == 1) b[1] = 0;
+    out[n++] = B64[b[0] >> 2];
+    out[n++] = B64[((b[0] & 3) << 4) | (b[1] >> 4)];
+    out[n++] = k == 2 ? B64[(b[1] & 15) << 2] : '=';
+    out[n++] = '=';
+  }
+  return n;
+}
+
+int pdm_stream_line(char *buf, int size, uint32_t t, int state, float confidence, float health,
+                    float speed_cmd, int stopped, const float *vib, const float *cur) {
+  if (size < PDM_STREAM_MAX) return 0;
+  int n = snprintf(buf, (size_t)size,
+                   "PDM {\"t\":%lu,\"state\":%d,\"conf\":%.4f,\"health\":%.2f,\"speed\":%.2f,"
+                   "\"stopped\":%d,\"fs\":%d,\"vs\":%.0f,\"cs\":%.0f,\"vib\":\"",
+                   (unsigned long)t, state, confidence, health, speed_cmd, stopped, PDM_FS,
+                   PDM_VIB_SCALE, PDM_CUR_SCALE);
+  n += b64_samples(buf + n, vib, PDM_VIB_SCALE);
+  n += snprintf(buf + n, (size_t)(size - n), "\",\"cur\":\"");
+  n += b64_samples(buf + n, cur, PDM_CUR_SCALE);
+  n += snprintf(buf + n, (size_t)(size - n), "\"}\n");
+  return n;
 }

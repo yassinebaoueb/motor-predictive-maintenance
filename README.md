@@ -15,7 +15,7 @@ AI system that watches a DC motor through vibration and current sensors, **diagn
 | Explanation of the diagnosis | Expert system with forward chaining | Ch. 2 knowledge-based systems |
 | Unknown-fault detection | K-Means "normal" profile, distance to centroid | Ch. 5 clustering |
 | Time to failure | Regression on time-to-failure labels | Ch. 5 regression |
-| On-device inference | Decision Tree exported to C by `pdm.export_c` (13 nodes, plain if/else) | Edge AI |
+| On-device inference | Decision Tree exported to C by `pdm.export_c` (11 nodes, plain if/else) | Edge AI |
 
 ## Architecture
 
@@ -78,6 +78,8 @@ python -m pdm.analysis       # PCA: variance kept, what each component is, failu
 python -m pdm.anomaly        # K-Means without labels: clusters found, failures caught vs Random Forest
 python -m pdm.rig_models     # simulated motor rig: Decision Tree for the ESP32, Random Forest, K-Means
 python -m pdm.export_c       # write the tree to firmware/esp32_pdm/model.h for the ESP32
+python -m pdm.rig_stream monitor --port /dev/ttyUSB0   # real ESP32 (STREAM 1): see firmware/esp32_pdm/README.md
+python -m pdm.rig_models --real data/rig/real          # retrain on windows recorded on the real motor
 ```
 
 **Dashboard (Streamlit):**
@@ -91,6 +93,12 @@ Needs a trained model (`python -m pdm.train`). It shows only the test period, ho
 - **Live monitor:** replays one machine's real hourly readings (1 hour per tick, press Play), starting
   72 h before its riskiest hour. The gauge, the charts and the alert log update as the failure builds up.
   K-Means (fitted without labels) shows the current cluster and logs when the machine leaves the normal one.
+- **Motor rig (ESP32):** the firmware's loop, simulated live once per second: pick a fault and its
+  severity, press Play and watch the vibration and current signals, the spectrum with the bands that
+  follow the speed, the tree's diagnosis, the fuzzy health and the motor being slowed down or stopped.
+  RESET = maintenance done (the fault is fixed, the motor restarts). Source **ESP32**: the same page on
+  the real motor, from the board's USB stream (firmware `STREAM 1`), with a PC re-check of every decision;
+  source **Replay**: a session recorded with `python -m pdm.rig_stream record`.
 - **Fleet:** every machine at the chosen hour, riskiest first, with health level, speed command,
   prediction, expert check and the ground truth (what really failed within 24 h).
 - **Machine:** health gauge, speed, failure probability, sensor drift (z-scores), the actions and

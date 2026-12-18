@@ -4,6 +4,8 @@
  *   predict    reads 13 features per line              -> state index and confidence
  *   health     reads vib_rms load fault per line       -> health and speed
  *   simulate   args: state severity speed_factor seed count -> per window: 13 features, prediction
+ *   stream     args: state severity speed_factor seed (state -1 = stopped motor)
+ *              -> 13 features on one line, then the firmware's "PDM {...}" stream line
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +15,7 @@
 #include "pdm_core.h"
 
 static float vib[PDM_N], cur[PDM_N];
+static char line[PDM_STREAM_MAX];
 
 int main(int argc, char **argv) {
   if (argc < 2) return 2;
@@ -48,6 +51,24 @@ int main(int argc, char **argv) {
       for (int i = 0; i < PDM_N_FEATURES; i++) printf("%.9g ", f[i]);
       printf("%d\n", s);
     }
+  } else if (!strcmp(argv[1], "stream") && argc == 6) {
+    int state = atoi(argv[2]);
+    pdm_rng r;
+    pdm_seed(&r, (uint32_t)atoi(argv[5]));
+    float conf = 0, health = 0, speed = 0;
+    if (state < 0) {
+      pdm_simulate_stopped(&r, vib, cur);
+      pdm_features(vib, cur, f);
+    } else {
+      pdm_simulate(state, (float)atof(argv[3]), (float)atof(argv[4]), &r, vib, cur);
+      pdm_features(vib, cur, f);
+      state = pdm_predict(f, &conf);
+      pdm_health(f[F_VIB_RMS], f[F_CUR_MEAN] / 1.2f, state == S_NORMAL ? 0 : conf, &health, &speed);
+    }
+    for (int i = 0; i < PDM_N_FEATURES; i++) printf("%.9g ", f[i]);
+    printf("\n");
+    if (!pdm_stream_line(line, sizeof line, 7, state, conf, health, speed, state < 0, vib, cur)) return 4;
+    fputs(line, stdout);
   } else {
     return 2;
   }
