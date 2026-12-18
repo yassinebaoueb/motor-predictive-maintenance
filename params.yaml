@@ -39,3 +39,11 @@ rig:
   tree_depths: [3, 4, 5, 6, 8, 10]
   model_path: models/rig_model.joblib
   metrics_path: models/rig_metrics.json
+
+# Bridge fan -> fleet (src/pdm/bridge.py): python -m pdm.bridge
+bridge:
+  depths: [8, 12, 16]
+  seed: 0
+  model_path: models/bridge_model.joblib
+  metrics_path: models/bridge_metrics.json
+  hours_path: data/rig/fan_hours.csv  # the real fan, one row per hour

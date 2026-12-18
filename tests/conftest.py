@@ -43,6 +43,9 @@ def fake_params(root) -> dict:
         "undersample": {"n_none": 500, "seed": 42},
         "model": {"name": "decision_tree", "params": {"max_depth": 5, "random_state": 42}},
         "output": {"model_path": str(root / "model.joblib"), "metrics_path": str(root / "metrics.json")},
+        # not trained in the shared fixture: the dashboard shows how to train it
+        "bridge": {"model_path": str(root / "bridge.joblib"), "metrics_path": str(root / "bridge.json"),
+                   "hours_path": str(root / "fan_hours.csv")},
     }
 
 
