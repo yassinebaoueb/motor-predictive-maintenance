@@ -17,7 +17,9 @@ The same circuit runs in the Wokwi simulator: [firmware/esp32_pdm/diagram.json](
 | Severity potentiometer (simulation only) | SIG | GPIO 34 |
 | FAULT button (simulation only) | one side / other side | GPIO 14 / GND |
 | RESET button | one side / other side | GPIO 13 / GND |
+| ACK button (a worker silences the alarm) | one side / other side | GPIO 4 / GND |
 | LEDs + 220 Ohm | green / yellow / red | GPIO 26 / 27 / 33 |
+| Active buzzer module (alarm for the workers; passive also works with `BUZZER_ACTIVE 0`) | VCC / GND / I/O | 5V / GND / GPIO 32 |
 
 In Wokwi a white LED on GPIO 25 stands for the motor: its brightness is the PWM speed.
 

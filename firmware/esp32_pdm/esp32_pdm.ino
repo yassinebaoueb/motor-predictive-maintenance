@@ -2,7 +2,8 @@
  *
  * Every second: read 1 s of vibration + current -> 13 features (RMS, crest, kurtosis, FFT bands...)
  * -> Decision Tree (model.h, exported from Python) -> fuzzy health % and speed % -> PWM speed command,
- * status LEDs and a one-line report on the serial monitor.
+ * status LEDs, a buzzer alarm for the workers on site, and a one-line report on the serial monitor.
+ * (The machine owner, off site, gets a Telegram message from the PC: src/pdm/alerts.py + n8n.)
  *
  * SIMULATE 1 (default, for Wokwi): the signals come from the built-in motor simulator.
  *   - button "FAULT" cycles the simulated state: normal, imbalance, misalignment, looseness, friction, overload
@@ -12,10 +13,11 @@
  * SIMULATE 0: real MPU6050 (I2C) + ACS712 current sensor, see docs/wiring.md.
  * STREAM 1: after each window, also send one "PDM {...}" line with the decision and the raw samples
  *   (921,600 baud) for the PC: live dashboard, recording real data to retrain the tree
- *   (src/pdm/rig_stream.py). The PC can send "R" (= RESET button) and "F" (= FAULT button).
+ *   (src/pdm/rig_stream.py). The PC can send "R" (= RESET button), "F" (= FAULT button) and "A" (= ACK).
  *
  * After a STOP the motor stays stopped until the "RESET" button is pressed (maintenance done; in
- * simulation this also clears the simulated fault).
+ * simulation this also clears the simulated fault). The "ACK" button silences the buzzer (a worker is on
+ * it); the LEDs stay on, and the owner's Telegram is told the alarm was acknowledged.
  */
 #include <Wire.h>
 
@@ -34,6 +36,12 @@ const int PIN_FAULT_BTN = 14; // cycle the simulated fault
 const int PIN_RESET_BTN = 13; // restart after a stop
 const int PIN_SEVERITY = 34;  // potentiometer (ADC)
 const int PIN_CURRENT = 35;   // ACS712 output through a 5 V -> 3.3 V divider (ADC)
+const int PIN_BUZZER = 32;    // buzzer module: the alarm for the workers next to the machine
+const int PIN_ACK_BTN = 4;    // ACK: a worker silences the alarm ("we are on it"); the LEDs stay on
+const int BUZZER_HZ = 2700;   // loudest tone of a small piezo (passive buzzer only)
+// Real rig: active buzzer module (beeps by itself on HIGH). Wokwi: its buzzer needs a tone(), like a
+// passive one. Set to 0 on the real rig if you use a passive buzzer.
+#define BUZZER_ACTIVE (!SIMULATE)
 
 const float NOMINAL_CURRENT = 1.2f; // A, healthy load current (calibrate on the real motor)
 const int HOLD_WINDOWS = 10;        // after a warning, stay slowed down at least 10 s before speeding up
@@ -46,6 +54,10 @@ static float speed_cmd = 100.0f; // %
 static bool stopped = false;
 static int hold = 0; // windows left before the motor may speed up again
 static uint32_t window_count = 0;
+static volatile int alarm_level = 0;      // 0 healthy, 1 warning, 2 critical (read by the alarm task)
+static volatile uint32_t alarm_since = 0; // millis() when that level started
+static volatile bool alarm_acked = false; // a worker pressed ACK: buzzer silent until the level changes
+static volatile bool ack_event = false;   // tells the loop to print the ACK
 #if STREAM
 static char stream_buf[PDM_STREAM_MAX];
 #endif
@@ -107,6 +119,35 @@ static void set_leds(const char *level) {
   digitalWrite(PIN_GREEN, level[0] == 'h');
   digitalWrite(PIN_YELLOW, level[0] == 'w');
   digitalWrite(PIN_RED, level[0] == 'c');
+  int code = pdm_level_code(level);
+  if (code != alarm_level) { // a new level restarts its alarm pattern
+    alarm_since = millis();
+    alarm_level = code;
+    alarm_acked = false; // a new level needs a new ACK
+  }
+}
+
+// The loop is busy reading a 1 s window, so the buzzer pattern and the ACK button run in their own
+// FreeRTOS task: the alarm stops the moment a worker presses ACK.
+static void alarm_task(void *) {
+  bool on = false, ack_down = false;
+  for (;;) {
+    if (pressed(PIN_ACK_BTN, ack_down) && alarm_level > 0 && !alarm_acked) {
+      alarm_acked = true;
+      ack_event = true;
+    }
+    bool want = !alarm_acked && pdm_alarm(alarm_level, millis() - alarm_since);
+    if (want != on) {
+#if BUZZER_ACTIVE
+      digitalWrite(PIN_BUZZER, want ? HIGH : LOW);
+#else
+      if (want) tone(PIN_BUZZER, BUZZER_HZ);
+      else noTone(PIN_BUZZER);
+#endif
+      on = want;
+    }
+    vTaskDelay(pdMS_TO_TICKS(25));
+  }
 }
 
 void setup() {
@@ -117,13 +158,16 @@ void setup() {
   pinMode(PIN_RED, OUTPUT);
   pinMode(PIN_FAULT_BTN, INPUT_PULLUP);
   pinMode(PIN_RESET_BTN, INPUT_PULLUP);
+  pinMode(PIN_BUZZER, OUTPUT);
+  pinMode(PIN_ACK_BTN, INPUT_PULLUP);
+  xTaskCreate(alarm_task, "alarm", 2048, nullptr, 1, nullptr);
   pdm_seed(&rng, 12345);
 #if !SIMULATE
   analogWriteFrequency(PIN_MOTOR, 20000); // 20 kHz PWM: silent, and far above the 512 Hz we analyse
   mpu_begin();
   calibrate_current_zero();
 #endif
-  Serial.println("Motor monitor ready. FAULT button = next simulated fault, RESET = restart after stop.");
+  Serial.println("Motor monitor ready. FAULT button = next simulated fault, RESET = restart after stop, ACK = silence the alarm.");
 }
 
 void loop() {
@@ -134,6 +178,14 @@ void loop() {
   while (Serial.available()) {
     char c = (char)Serial.read();
     if (c == 'R' || c == 'F') command = c;
+    if (c == 'A' && alarm_level > 0 && !alarm_acked) { // the dashboard's ACK button
+      alarm_acked = true;
+      ack_event = true;
+    }
+  }
+  if (ack_event) {
+    ack_event = false;
+    Serial.println(">>> ACK: a worker silenced the alarm (LEDs stay on until the fault is gone)");
   }
 
   if (pressed(PIN_FAULT_BTN, fault_down) || command == 'F') {
@@ -161,7 +213,7 @@ void loop() {
     window_count++;
     Serial.println("STOPPED: fix the fault, then press RESET");
 #if STREAM
-    Serial.write(stream_buf, pdm_stream_line(stream_buf, sizeof stream_buf, window_count, -1, 0, 0, 0, 1, vib, cur));
+    Serial.write(stream_buf, pdm_stream_line(stream_buf, sizeof stream_buf, window_count, -1, 0, 0, 0, 1, alarm_acked, vib, cur));
 #endif
     uint32_t used = millis() - start;
     if (used < 1000) delay(1000 - used);
@@ -207,7 +259,7 @@ void loop() {
                 health, level, speed_cmd, stopped ? " STOP" : "", PDM_ACTIONS[state]);
 #if STREAM
   Serial.write(stream_buf, pdm_stream_line(stream_buf, sizeof stream_buf, window_count, state, confidence, health,
-                                           speed_cmd, stopped, vib, cur));
+                                           speed_cmd, stopped, alarm_acked, vib, cur));
 #endif
 
   uint32_t used = millis() - start;

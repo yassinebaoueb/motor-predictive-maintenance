@@ -8,6 +8,7 @@
     { "type": "wokwi-potentiometer", "id": "severity", "top": -140, "left": 200, "attrs": {} },
     { "type": "wokwi-pushbutton", "id": "btnFault", "top": 230, "left": -170, "attrs": { "color": "blue", "label": "FAULT" } },
     { "type": "wokwi-pushbutton", "id": "btnReset", "top": 300, "left": -170, "attrs": { "color": "black", "label": "RESET" } },
+    { "type": "wokwi-pushbutton", "id": "btnAck", "top": 370, "left": -170, "attrs": { "color": "green", "label": "ACK" } },
     { "type": "wokwi-led", "id": "ledMotor", "top": 40, "left": 220, "attrs": { "color": "white", "label": "MOTOR (PWM)" } },
     { "type": "wokwi-led", "id": "ledGreen", "top": 40, "left": 290, "attrs": { "color": "limegreen", "label": "healthy" } },
     { "type": "wokwi-led", "id": "ledYellow", "top": 40, "left": 340, "attrs": { "color": "yellow", "label": "warning" } },
@@ -15,7 +16,8 @@
     { "type": "wokwi-resistor", "id": "r1", "top": 140, "left": 210, "rotate": 90, "attrs": { "value": "220" } },
     { "type": "wokwi-resistor", "id": "r2", "top": 140, "left": 280, "rotate": 90, "attrs": { "value": "220" } },
     { "type": "wokwi-resistor", "id": "r3", "top": 140, "left": 330, "rotate": 90, "attrs": { "value": "220" } },
-    { "type": "wokwi-resistor", "id": "r4", "top": 140, "left": 380, "rotate": 90, "attrs": { "value": "220" } }
+    { "type": "wokwi-resistor", "id": "r4", "top": 140, "left": 380, "rotate": 90, "attrs": { "value": "220" } },
+    { "type": "wokwi-buzzer", "id": "buzzer", "top": -150, "left": 380, "attrs": { "volume": "0.2" } }
   ],
   "connections": [
     [ "esp:TX", "$serialMonitor:RX", "", [] ],
@@ -31,6 +33,8 @@
     [ "btnFault:2.l", "esp:GND.1", "black", [] ],
     [ "btnReset:1.l", "esp:13", "gray", [] ],
     [ "btnReset:2.l", "esp:GND.1", "black", [] ],
+    [ "btnAck:1.l", "esp:4", "green", [] ],
+    [ "btnAck:2.l", "esp:GND.1", "black", [] ],
     [ "esp:25", "ledMotor:A", "white", [] ],
     [ "ledMotor:C", "r1:1", "black", [] ],
     [ "esp:26", "ledGreen:A", "green", [] ],
@@ -38,6 +42,8 @@
     [ "esp:27", "ledYellow:A", "yellow", [] ],
     [ "ledYellow:C", "r3:1", "black", [] ],
     [ "esp:33", "ledRed:A", "red", [] ],
+    [ "esp:32", "buzzer:2", "purple", [] ],
+    [ "buzzer:1", "esp:GND.1", "black", [] ],
     [ "ledRed:C", "r4:1", "black", [] ],
     [ "r1:2", "esp:GND.2", "black", [] ],
     [ "r2:2", "esp:GND.2", "black", [] ],

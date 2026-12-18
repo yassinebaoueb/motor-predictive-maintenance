@@ -19,6 +19,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from pdm.alerts import AlertSender, post_json, webhook_url
 from pdm.analysis import class_separation, fit_pca, projection_sample
 from pdm.analytics import confusion_table, feature_importance, per_class_scores
 from pdm.anomaly import choose_k, compare, fit_detector
@@ -48,7 +49,7 @@ from pdm.monitor import failure_probability
 from pdm.predict import load_bundle, predict
 from pdm.rig import BANDS, FS, RIG_FEATURES, STATES
 from pdm.rig_monitor import RigController, load_rig_tree, spectrum
-from pdm.rig_stream import RESET_COMMAND, ReplayLink, SerialLink, find_boards
+from pdm.rig_stream import ACK_COMMAND, RESET_COMMAND, ReplayLink, SerialLink, find_boards
 from pdm.split import time_split
 
 # ---------- look ----------
@@ -779,6 +780,12 @@ def rig_ingest(w: dict, state_label: str) -> None:
     s.rig_hist = (s.rig_hist + [{"t": w["t"], "health": w["health"], "speed_cmd": w["speed_cmd"],
                                  "state": "stopped" if w["stopped"] else state_label}])[-120:]
     s.rig_last = w
+    if alert := s.rig_alerts.update(w):  # the owner's Telegram (through n8n), on each status change
+        what = {"ack": "📱 owner told: acknowledged on site",
+                "escalation": "📱 owner reminded: nobody pressed ACK"}.get(alert["event"], "📱 owner alerted")
+        s.rig_log.insert(0, {"t": w["t"], "level": alert["level"],
+                             "text": what + (" on Telegram" if s.rig_alerts.enabled
+                                             else " (not sent: no n8n webhook in .env)")})
 
 
 def rig_clear() -> None:
@@ -789,7 +796,25 @@ def rig_clear() -> None:
     if "fan_log" in s:
         s.fan_log.flush()  # keep the hour measured so far
     s.update(rig=RigController(get_rig_tree(RIG_MODEL), seed=0), rig_playing=False, rig_last=None,
-             rig_log=[], rig_hist=[], rig_link=None, rig_error=None, fan_log=FanHourLog(FAN_HOURS))
+             rig_log=[], rig_hist=[], rig_link=None, rig_error=None, fan_log=FanHourLog(FAN_HOURS),
+             rig_acked=False,
+             rig_alerts=AlertSender(webhook_url(), cooldown_s=ALERT_COOLDOWN_S, escalate_s=ALERT_ESCALATE_S))
+
+
+def duration(seconds: float) -> str:
+    return f"{seconds:.0f} s" if seconds < 60 else f"{seconds / 60:g} min"
+
+
+def rig_ack() -> None:
+    """The ACK button: a worker on site silences the alarm (the LEDs stay on, the owner is told)."""
+    s = st.session_state
+    t = s.rig_last["t"] if s.rig_last else 0
+    if s.rig_link is not None:
+        s.rig_link.send(ACK_COMMAND)
+        s.rig_log.insert(0, {"t": t, "level": "warning", "text": "🔕 ACK sent to the board"})
+    elif s.rig_last and (s.rig_last["stopped"] or s.rig_last["level"] != "healthy") and not s.rig_acked:
+        s.rig_acked = True
+        s.rig_log.insert(0, {"t": t, "level": "warning", "text": "🔕 ACK: a worker silenced the alarm"})
 
 
 def rig_reset() -> None:
@@ -808,6 +833,19 @@ def rig_reset() -> None:
 
 
 RIG_MODEL = params.get("rig", {}).get("model_path", "models/rig_model.joblib")
+ALERT_COOLDOWN_S = params.get("alerts", {}).get("cooldown_s", 300)
+ALERT_ESCALATE_S = params.get("alerts", {}).get("escalate_s", 120)
+
+
+def send_test_alert() -> None:
+    s = st.session_state
+    try:
+        post_json(s.rig_alerts.url, {**s.rig_alerts.payload(
+            {"stopped": False, "prediction": "test", "confidence": 1.0, "health": 100.0, "speed_cmd": 100.0,
+             "action": "nothing to do: this is a test"}, "healthy", "healthy"), "test": True})
+        s.rig_alert_msg = "Test alert sent: check the owner's Telegram."
+    except Exception as e:  # noqa: BLE001 - shown to the user
+        s.rig_alert_msg = f"Could not reach n8n: {e}"
 BRIDGE_MODEL = params.get("bridge", {}).get("model_path", "models/bridge_model.joblib")
 FAN_HOURS = params.get("bridge", {}).get("hours_path", "data/rig/fan_hours.csv")
 
@@ -878,6 +916,14 @@ with rig_tab:
         st.rerun()
     c4.button("↺ RESET", width="stretch", key="rig_reset", on_click=rig_reset,
               help="Maintenance done: the motor restarts at full speed (sent to the board when connected)")
+    b1, b2, _ = st.columns([0.9, 1.3, 2.2])
+    b1.button("🔕 ACK (silence the alarm)", width="stretch", key="rig_ack", on_click=rig_ack,
+              help="A worker on site presses ACK: the buzzer stops, the LEDs stay on, the owner is told "
+                   "(sent to the board when connected)")
+    if s0.rig_alerts.enabled:
+        b2.button("📱 Send a test alert to the owner", key="rig_test_alert", on_click=send_test_alert)
+        if s0.get("rig_alert_msg"):
+            st.caption(s0.rig_alert_msg)
     if s0.rig_error:
         st.error(s0.rig_error)
 
@@ -886,6 +932,7 @@ with rig_tab:
         s = st.session_state
         rig: RigController = s.rig
         real = s.rig_link is not None
+        s.rig_alerts.source = {ESP32: "real motor", REPLAY: "recording"}.get(source, "simulator")
         if real and s.rig_playing:
             try:
                 windows = s.rig_link.poll()
@@ -899,7 +946,11 @@ with rig_tab:
                 if source == ESP32:  # the real fan's hours feed the fleet prediction (Fan -> fleet tab)
                     s.fan_log.add(w)
         elif not real and source == SIMULATOR and (s.rig_playing or s.rig_last is None):
-            rig_ingest(rig.step(s.rig_fault, s.rig_sev), s.rig_fault)
+            w = rig.step(s.rig_fault, s.rig_sev)
+            prev = s.rig_last
+            if prev is None or prev["stopped"] != w["stopped"] or prev["level"] != w["level"]:
+                s.rig_acked = False  # like the board: a new level needs a new ACK
+            rig_ingest({**w, "ack": s.rig_acked}, s.rig_fault)
         out = s.rig_last
         if out is None:
             st.info("Waiting for the first window..." if real else "Press Play to start.")
@@ -946,8 +997,30 @@ with rig_tab:
             lines = [f'<div><span class="t">{e["t"]:>4} s</span>{LEVELS[e["level"]]["icon"]} '
                      f'{e["text"]}</div>' for e in s.rig_log[:30]]
             st.markdown(f'<div class="log">{"".join(lines)}</div>', unsafe_allow_html=True)
-        if real and s.rig_link.messages:
-            with right:
+        with right:
+            al: AlertSender = s.rig_alerts
+            st.markdown("##### Alerts")
+            st.caption("On site: the ESP32's buzzer and LEDs warn the workers, who press ACK. Off site: each "
+                       "status change, each ACK and a reminder after "
+                       f"{duration(al.escalate_s)} without ACK go to the owner's Telegram through n8n ("
+                       + ("**on**" if al.enabled else
+                       "**off**: set PDM_ALERT_WEBHOOK in .env, see automation/README.md") + ").")
+            if out is not None:
+                busy = out["stopped"] or out["level"] != "healthy"
+                st.markdown("Buzzer on site: " + ("🔇 off" if not busy else "🔕 silenced by ACK"
+                                                  if out.get("ack") else "🔊 **alarm sounding**"))
+            for a in al.sent[:5]:
+                if a["event"] == "ack":
+                    st.markdown(f"👷 {a['time'][11:]} · acknowledged on site · {a['fault']}")
+                elif a["event"] == "escalation":
+                    wait = duration(al.escalate_s)
+                    st.markdown(f"🚨 {a['time'][11:]} · no ACK after {wait} · {a['fault']}")
+                else:
+                    st.markdown(f"{LEVELS[a['level']]['icon']} {a['time'][11:]} · {a['previous']} → "
+                                f"**{a['level']}** · {a['fault']}")
+            for err in al.errors[-2:]:
+                st.warning(f"Telegram alert failed: {err}")
+            if real and s.rig_link.messages:
                 st.markdown("##### Board messages")
                 st.code("\n".join(s.rig_link.messages[-12:]), language=None)
 

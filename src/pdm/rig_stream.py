@@ -24,12 +24,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from pdm.alerts import AlertSender, webhook_url
 from pdm.rig import FS, RIG_FEATURES, RIG_LABEL, STATES, window_features
 from pdm.rig_health import ACTIONS, level
 
 PREFIX = "PDM "
 BAUD = 921600
 RESET_COMMAND = b"R\n"  # same as the RESET button
+ACK_COMMAND = b"A\n"  # same as the ACK button: silence the alarm on site
 
 
 def _samples(text: str, scale: float) -> np.ndarray:
@@ -45,7 +47,7 @@ def decode(payload: dict) -> dict:
     health = float(payload["health"])
     return {"t": int(payload["t"]), "prediction": prediction, "confidence": float(payload["conf"]),
             "health": health, "level": "critical" if stopped else level(health),
-            "speed_cmd": float(payload["speed"]), "stopped": stopped,
+            "speed_cmd": float(payload["speed"]), "stopped": stopped, "ack": bool(payload.get("ack", 0)),
             "action": "press RESET" if prediction is None else ACTIONS[prediction],
             "vib": vib, "cur": cur, "features": window_features(vib, cur, int(payload.get("fs", FS))),
             "true_rpm": None, "source": "esp32"}
@@ -197,6 +199,10 @@ def main() -> None:
     parser.add_argument("--out", default="data/rig/real", help="record: folder")
     args = parser.parse_args()
     link = SerialLink(args.port, args.baud)
+    alerts = AlertSender(webhook_url())  # the owner's Telegram, through n8n (only when configured)
+    if args.command == "monitor":
+        state = "on (n8n webhook)" if alerts.enabled else "off (set PDM_ALERT_WEBHOOK in .env)"
+        print(f"owner alerts: {state}")
 
     if args.command == "record":
         if not args.label:
@@ -213,6 +219,9 @@ def main() -> None:
                     print(f"[{w['t']:5d}s] board: {pred:<12} {w['confidence']:4.0%} | "
                           f"health {w['health']:3.0f}% {w['level']:<8} speed {w['speed_cmd']:3.0f}% | "
                           f"PC: vib {f['vib_rms']:.3f} g  I {f['cur_mean']:.2f} A  {f['speed_rpm']:4.0f} rpm")
+                    if alert := alerts.update(w):
+                        print(f"  -> owner alert ({alert['event']}): {alert['previous']} -> "
+                              f"{alert['level']} ({alert['fault']})")
                 elif not w["stopped"]:
                     ratios.append(ripples_per_revolution(w["vib"], w["cur"]))
                     print(f"window {len(ratios)}: ripple / 1x = {ratios[-1]:.2f}  "

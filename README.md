@@ -45,12 +45,14 @@ before, the right part 12/12, and 8 % of normal hours flagged (mild faults that 
 ```
 src/pdm/            Python package: data, features, split, models, evaluate, train, predict,
                     health (fuzzy), expert (forward chaining), monitor (joins the three),
-                    fleet (fleet and machine views for the dashboard)
+                    fleet (fleet and machine views for the dashboard), rig_* (motor rig, ESP32 stream),
+                    bridge (fan -> fleet), alerts (owner's Telegram through n8n)
 params.yaml         every setting of the training pipeline
 models/             trained model (model.joblib, not committed) and metrics.json
 notebooks/          Colab notebooks: EDA + cleaning, models, fuzzy + expert, rig data
 firmware/esp32_pdm/ ESP32 sketch + portable C core + Wokwi circuit (see its README)
 dashboard/          Streamlit live dashboard
+automation/         n8n workflow: alerts to the owner's Telegram (see its README)
 data/               raw/ (public, not committed) and rig/ (our recordings)
 docs/               wiring and report material
 tests/              pytest suite, run by GitHub Actions
@@ -123,6 +125,11 @@ Needs a trained model (`python -m pdm.train`). It shows only the test period, ho
 - **Analytics:** validation and test scores, scores per class, confusion matrix, feature importance,
   a PCA section (scree plot, what each component is made of, failure hours vs normal hours) and a
   K-Means section (elbow, silhouette, the clusters found without labels, comparison with the Random Forest).
+
+**Alerts** ([automation/README.md](automation/README.md)): the workers on site hear the ESP32's buzzer
+and see its LEDs and press ACK to silence it; the owner, anywhere, gets a Telegram message on every status
+change, when the floor acknowledges, and a reminder if nobody does within 2 min (PC → n8n → Telegram bot,
+all free). The Motor rig tab shows the alerts sent and the buzzer state, with ACK and test buttons.
 
 Use another settings file with `PDM_PARAMS=path/to/params.yaml streamlit run dashboard/app.py`.
 
