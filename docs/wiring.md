@@ -21,6 +21,15 @@ The same circuit runs in the Wokwi simulator: [firmware/esp32_pdm/diagram.json](
 
 In Wokwi a white LED on GPIO 25 stands for the motor: its brightness is the PWM speed.
 
+Signal quality on the real rig:
+- **Current anti-aliasing:** put a low-pass filter between the divider and GPIO 35 (1 kOhm in series, then
+  470 nF to GND, cut-off about 340 Hz). The ESP32 samples at 1,024 Hz, so anything above 512 Hz (PWM
+  edges, brush noise) would fold back into the spectrum. The commutator ripple (about 150-200 Hz) passes.
+- **PWM at 20 kHz** (set by the firmware): far above the analysed band and inaudible.
+- **Current zero:** measured at boot with the motor off, so keep the motor still while the ESP32 starts.
+- **Speed from the current:** run `python -m pdm.rig_stream calibrate` once to get your motor's ripples
+  per revolution (see firmware/esp32_pdm/README.md).
+
 Mounting: screw the MPU6050 firmly to the same plate as the motor, close to it.
 Glue or tape will damp the vibration and hide faults.
 

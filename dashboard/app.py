@@ -1,4 +1,4 @@
-"""Streamlit dashboard: live replay, fleet overview, machine detail and model analytics.
+"""Streamlit dashboard: live replay, motor rig (ESP32 loop), fleet overview, machine detail, analytics.
 
 Run from the repo root (inside WSL):
     streamlit run dashboard/app.py
@@ -6,7 +6,7 @@ Settings come from params.yaml, or from the file named in the PDM_PARAMS environ
 
 Only the test period is shown: hours the model never saw during training, so what you see is honest.
 The live replay streams the real hourly readings of one machine (1 simulated hour per tick).
-All the logic lives in src/pdm (fleet, monitor, health, expert, analytics); this file only draws.
+All the logic lives in src/pdm (fleet, monitor, health, expert, analytics, rig_monitor); this file only draws.
 """
 
 import json
@@ -14,6 +14,7 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -36,6 +37,9 @@ from pdm.fleet import (
 from pdm.health import HEALTHY_MIN, WARNING_MIN, FuzzyHealth
 from pdm.monitor import failure_probability
 from pdm.predict import load_bundle, predict
+from pdm.rig import BANDS, FS, RIG_FEATURES, STATES
+from pdm.rig_monitor import RigController, load_rig_tree, spectrum
+from pdm.rig_stream import RESET_COMMAND, ReplayLink, SerialLink, find_boards
 from pdm.split import time_split
 
 # ---------- look ----------
@@ -84,6 +88,11 @@ div[data-testid="stMetricLabel"] p {color: #9c9c9c; font-size: 0.8rem; text-tran
 @st.cache_resource
 def get_bundle(path: str) -> dict:
     return load_bundle(path)
+
+
+@st.cache_resource
+def get_rig_tree(path: str):
+    return load_rig_tree(path)
 
 
 @st.cache_resource
@@ -315,8 +324,8 @@ st.markdown(
     f'{test["machineID"].nunique()} machines · test period {first:%Y-%m-%d} → {last:%Y-%m-%d}</span></div>',
     unsafe_allow_html=True)
 
-TABS = ["🔴 Live monitor", "Fleet", "Machine", "Analytics"]
-live_tab, fleet_tab, machine_tab, analytics_tab = st.tabs(TABS)
+TABS = ["🔴 Live monitor", "⚡ Motor rig (ESP32)", "Fleet", "Machine", "Analytics"]
+live_tab, rig_tab, fleet_tab, machine_tab, analytics_tab = st.tabs(TABS)
 
 
 # ---------- live monitor ----------
@@ -663,3 +672,254 @@ with analytics_tab:
                    "within a week: a sensor can drift without breaking. The Random Forest, trained on the "
                    "labels and the error codes, is almost never wrong. Use K-Means as an early 'watch' "
                    "signal, the classifier for the decision.")
+
+
+# ---------- motor rig: the ESP32 loop, simulated live ----------
+
+CURRENT = "#e76624"
+BAND_LABELS = {"sub": "0.5x", "1x": "1x", "2x": "2x", "3x": "3x", "mid": "4-6x", "high": "200-500 Hz"}
+
+
+def waveform_chart(y: np.ndarray, color: str, title: str, unit: str, ms: int = 250) -> go.Figure:
+    n = int(FS * ms / 1000)
+    fig = go.Figure(go.Scatter(x=np.arange(n) * 1000 / FS, y=y[:n], mode="lines",
+                               line=dict(color=color, width=1.5),
+                               hovertemplate=f"%{{y:.3f}} {unit}<extra></extra>"))
+    style(fig, title, 220)
+    fig.update_xaxes(title="ms")
+    fig.update_yaxes(title=unit)
+    return fig
+
+
+def spectrum_chart(vib: np.ndarray, rpm: float) -> go.Figure:
+    freqs, amp = spectrum(vib, FS)
+    keep = freqs <= 300
+    fig = go.Figure()
+    speed_hz = rpm / 60
+    for name, (kind, lo, hi) in BANDS.items():
+        if kind == "order" and speed_hz <= 0:
+            continue
+        if kind == "order":
+            lo, hi = lo * speed_hz, hi * speed_hz
+        if lo > 300:
+            continue
+        fig.add_vrect(x0=lo, x1=min(hi, 300), fillcolor=BAND, line_width=0, layer="below",
+                      annotation_text=BAND_LABELS[name], annotation_position="top left",
+                      annotation_font=dict(size=10, color=MUTED))
+    fig.add_trace(go.Scatter(x=freqs[keep], y=amp[keep], mode="lines", line=dict(color=LINE, width=1.5),
+                             hovertemplate="%{x:.0f} Hz: %{y:.3f} g<extra></extra>"))
+    style(fig, f"Vibration spectrum · bands follow the speed ({rpm:.0f} rpm = {speed_hz:.1f} Hz)" if rpm > 0
+          else "Vibration spectrum · motor stopped", 260)
+    fig.update_layout(hovermode="closest")
+    fig.update_xaxes(title="Hz", range=[0, 300])
+    fig.update_yaxes(title="g", rangemode="tozero")
+    return fig
+
+
+def rig_history_chart(h: pd.DataFrame) -> go.Figure:
+    fig = go.Figure()
+    for col, name, color in (("health", "health", LEVELS["healthy"]["color"]),
+                             ("speed_cmd", "speed command", LINE)):
+        fig.add_trace(go.Scatter(x=h["t"], y=h[col], name=name, mode="lines",
+                                 line=dict(color=color, width=2), hovertemplate="%{y:.0f} %"))
+    changes = h[h["state"] != h["state"].shift()]
+    last_label = -1e9
+    for t, state in zip(changes["t"], changes["state"], strict=True):
+        labelled = t - last_label >= 6  # no overlapping labels when the diagnosis flickers
+        last_label = t if labelled else last_label
+        fig.add_vline(x=t - 0.5, line=dict(color=AXIS, dash="dot", width=1),
+                      annotation_text=state if labelled else None,
+                      annotation_font=dict(size=10, color=MUTED))
+    style(fig, "Health and motor command (%)", 260)
+    t_end = int(h["t"].max())
+    fig.update_xaxes(title="s", range=[max(0.5, t_end - 120), max(t_end + 0.5, 30)])
+    fig.update_yaxes(range=[0, 105])
+    return fig
+
+
+ESP32, REPLAY, SIMULATOR = "ESP32 (real motor)", "Replay a recording", "Simulator (demo, no hardware)"
+RIG_SOURCES = [ESP32, REPLAY, SIMULATOR]
+
+
+def rig_ingest(w: dict, state_label: str) -> None:
+    """Add one window (simulated or from the board) to the history, the log and the screen."""
+    s = st.session_state
+    prev = s.rig_last
+    if w["stopped"]:
+        if prev is None or not prev["stopped"]:
+            fault = (prev or {}).get("prediction") or "fault"
+            s.rig_log.insert(0, {"t": w["t"], "level": "critical",
+                                 "text": f"{fault}: STOP, fix it and press RESET"})
+    elif prev is None or prev["stopped"] or prev["prediction"] != w["prediction"]:
+        s.rig_log.insert(0, {"t": w["t"], "level": w["level"],
+                             "text": f"{w['prediction']} ({w['confidence']:.0%}) · {w['action']}"})
+    s.rig_hist = (s.rig_hist + [{"t": w["t"], "health": w["health"], "speed_cmd": w["speed_cmd"],
+                                 "state": "stopped" if w["stopped"] else state_label}])[-120:]
+    s.rig_last = w
+
+
+def rig_clear() -> None:
+    s = st.session_state
+    link = s.get("rig_link")
+    if link is not None:
+        link.close()
+    s.update(rig=RigController(get_rig_tree(RIG_MODEL), seed=0), rig_playing=False, rig_last=None,
+             rig_log=[], rig_hist=[], rig_link=None, rig_error=None)
+
+
+def rig_reset() -> None:
+    """The RESET button: maintenance done, restart at full speed (sent to the board when connected)."""
+    s = st.session_state
+    if s.rig_link is not None:
+        s.rig_link.send(RESET_COMMAND)
+        s.rig_log.insert(0, {"t": s.rig_last["t"] if s.rig_last else 0, "level": "healthy",
+                             "text": "RESET sent to the board"})
+        return
+    s.rig.reset()
+    s.rig_fault = "normal"  # in the simulator, RESET also fixes the simulated fault
+    if s.rig_last:
+        s.rig_last = {**s.rig_last, "stopped": False}
+    s.rig_log.insert(0, {"t": s.rig.t, "level": "healthy", "text": "RESET: fault fixed, motor restarted"})
+
+
+RIG_MODEL = params.get("rig", {}).get("model_path", "models/rig_model.joblib")
+
+with rig_tab:
+    if "rig" not in st.session_state:
+        rig_clear()
+    s0 = st.session_state
+    if "rig_boards" not in s0:  # first visit: a plugged-in board is the default source, connected at once
+        s0.rig_boards = find_boards()
+        if s0.rig_boards:
+            try:
+                s0.rig_link, s0.rig_playing = SerialLink(s0.rig_boards[0]), True
+            except Exception as e:  # noqa: BLE001 - busy port, no permission...
+                s0.rig_error = f"found {s0.rig_boards[0]} but cannot open it: {e}"
+    source = st.segmented_control("Signal source", RIG_SOURCES,
+                                  default=ESP32 if s0.rig_boards else SIMULATOR, key="rig_source",
+                                  on_change=rig_clear)
+    source = source or SIMULATOR
+    if source == SIMULATOR and not s0.rig_boards:
+        st.info("No ESP32 plugged in: this is the **simulator**, for a demo without hardware. Plug the board "
+                "in (firmware with STREAM 1) and reload the page: it connects by itself and every chart then "
+                "shows the real motor.")
+    if source == SIMULATOR:
+        c1, c2, c3, c4 = st.columns([1.3, 1.3, 0.7, 0.9], vertical_alignment="bottom")
+        c1.selectbox("Simulated fault (the FAULT button)", STATES, key="rig_fault")
+        c2.slider("Severity (the knob)", 0.1, 1.0, 0.3, 0.05, key="rig_sev")
+        st.caption("The same loop as the ESP32 firmware, once per second: simulate 1 s of vibration and "
+                   "current at the current speed command, compute the 13 features, run the Decision Tree, "
+                   "run the fuzzy controller, then slow down, hold or stop the motor. Slowing down changes "
+                   "the signal, and the frequency bands follow the speed measured from the current.")
+    elif source == ESP32:
+        c1, c2, c3, c4 = st.columns([1.6, 1.0, 0.7, 0.9], vertical_alignment="bottom")
+        found = s0.rig_boards[0] if s0.rig_boards else "/dev/ttyUSB0"
+        port = c1.text_input("Serial port", found, key="rig_port",
+                             help="COM5 on Windows, /dev/ttyUSB0 in WSL (after usbipd attach), "
+                                  "rfc2217://localhost:4000 for Wokwi in VS Code")
+        c2.selectbox("Baud", [921600, 115200], key="rig_baud")
+        st.caption("Live data from the real motor: the board streams every 1 s window it measured with its "
+                   "decision (firmware with STREAM 1). The PC recomputes the 13 features from the raw "
+                   "samples and re-runs the same tree: a live check that the board computes what Python "
+                   "computes.")
+    else:
+        c1, c2, c3, c4 = st.columns([1.6, 1.0, 0.7, 0.9], vertical_alignment="bottom")
+        upload = c1.file_uploader("Recording (.jsonl from `pdm.rig_stream record`, or a serial log)",
+                                  type=["jsonl", "log", "txt"], key="rig_file")
+        st.caption("Plays back a session recorded on the real motor, one window per second.")
+
+    if source == SIMULATOR or source == REPLAY:
+        if c3.button("⏸ Pause" if s0.rig_playing else "▶ Play", width="stretch", key="rig_play"):
+            if source == REPLAY and s0.rig_link is None and upload is None:
+                s0.rig_error = "Choose a recording first."
+            elif source == REPLAY and s0.rig_link is None:
+                try:
+                    s0.rig_link = ReplayLink(upload.getvalue().decode("utf-8", errors="replace"))
+                except ValueError as e:
+                    s0.rig_error = str(e)
+            s0.rig_playing = not s0.rig_playing
+            st.rerun()
+    elif c3.button("Disconnect" if s0.rig_link else "Connect", width="stretch", key="rig_connect"):
+        if s0.rig_link is None:
+            try:
+                s0.rig_link = SerialLink(port, s0.rig_baud)
+                s0.rig_playing, s0.rig_error = True, None
+            except Exception as e:  # noqa: BLE001 - any port error is shown to the user
+                s0.rig_error = f"cannot open {port}: {e}"
+        else:
+            rig_clear()
+        st.rerun()
+    c4.button("↺ RESET", width="stretch", key="rig_reset", on_click=rig_reset,
+              help="Maintenance done: the motor restarts at full speed (sent to the board when connected)")
+    if s0.rig_error:
+        st.error(s0.rig_error)
+
+    @st.fragment(run_every=timedelta(seconds=1) if st.session_state.rig_playing else None)
+    def rig_view() -> None:
+        s = st.session_state
+        rig: RigController = s.rig
+        real = s.rig_link is not None
+        if real and s.rig_playing:
+            try:
+                windows = s.rig_link.poll()
+            except Exception as e:  # noqa: BLE001 - unplugged cable, closed port...
+                s.rig_error, s.rig_playing = f"connection lost: {e}", False
+                windows = []
+            for w in windows:
+                x = pd.DataFrame([w["features"]])[RIG_FEATURES]
+                w["pc_prediction"] = str(rig.tree.predict(x)[0])
+                rig_ingest(w, w["prediction"] or "stopped")
+        elif not real and source == SIMULATOR and (s.rig_playing or s.rig_last is None):
+            rig_ingest(rig.step(s.rig_fault, s.rig_sev), s.rig_fault)
+        out = s.rig_last
+        if out is None:
+            st.info("Waiting for the first window..." if real else "Press Play to start.")
+            return
+
+        dot = '<span class="live-dot"></span>LIVE' if s.rig_playing else "⏸ PAUSED"
+        what = (f"simulated: {s.rig_fault}, severity {s.rig_sev:.2f}" if source == SIMULATOR
+                else "real motor" if source == ESP32 else "recording")
+        data = ('<span class="pill" style="background:#0aac23;color:#fff">REAL SENSOR DATA</span>' if real
+                and source == ESP32 else '<span class="pill" style="background:#474747;color:#fff">'
+                + ("RECORDED DATA" if real else "SIMULATED DATA") + "</span>")
+        st.markdown(f"{dot} {data} &nbsp; **t = {out['t']} s** &nbsp; · &nbsp; {what} &nbsp; "
+                    f"{pill(out['level'])} &nbsp; action: **{out['action']}**", unsafe_allow_html=True)
+        if out["stopped"]:
+            st.error("⛔ The fuzzy controller asked to STOP: the motor stays off until RESET.")
+        k1, k2, k3, k4, k5 = st.columns([1.7, 0.8, 0.9, 1, 1])
+        if out["stopped"]:
+            k1.metric("Tree", "motor stopped")
+            k2.metric("Health", "—")
+        else:
+            label = f"Tree · {out['confidence']:.0%} sure"
+            if "pc_prediction" in out:
+                label += " · PC " + ("agrees ✓" if out["pc_prediction"] == out["prediction"] else "differs ✗")
+            k1.metric(label, out["prediction"])
+            k2.metric("Health", f"{out['health']:.0f} %")
+        k3.metric("Motor command", f"{out['speed_cmd']:.0f} %")
+        rpm = 0.0 if out["stopped"] else out["features"]["speed_rpm"]
+        k4.metric("Speed" + (f" · true {out['true_rpm']:.0f}" if out["true_rpm"] is not None else ""),
+                  f"{rpm:.0f} rpm",
+                  help="Measured from the current: commutator ripple frequency / 7, no speed sensor")
+        k5.metric("Vibration RMS", f"{out['features']['vib_rms']:.3f} g")
+
+        a, b = st.columns(2)
+        a.plotly_chart(waveform_chart(out["vib"], LINE, "Vibration (accelerometer), first 250 ms", "g"),
+                       width="stretch", key="rig_vib")
+        b.plotly_chart(waveform_chart(out["cur"], CURRENT, "Motor current, first 250 ms: the ripple gives "
+                                      "the speed", "A"), width="stretch", key="rig_cur")
+        a, b = st.columns([1.3, 1])
+        a.plotly_chart(spectrum_chart(out["vib"], rpm), width="stretch", key="rig_fft")
+        b.plotly_chart(rig_history_chart(pd.DataFrame(s.rig_hist)), width="stretch", key="rig_hist")
+        left, right = st.columns([1.2, 1])
+        with left:
+            st.markdown("##### Decision log")
+            lines = [f'<div><span class="t">{e["t"]:>4} s</span>{LEVELS[e["level"]]["icon"]} '
+                     f'{e["text"]}</div>' for e in s.rig_log[:30]]
+            st.markdown(f'<div class="log">{"".join(lines)}</div>', unsafe_allow_html=True)
+        if real and s.rig_link.messages:
+            with right:
+                st.markdown("##### Board messages")
+                st.code("\n".join(s.rig_link.messages[-12:]), language=None)
+
+    rig_view()

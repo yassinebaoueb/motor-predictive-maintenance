@@ -10,6 +10,9 @@
  *   - the PWM speed command feeds back into the simulated motor: slowing down really lowers an
  *     imbalance (its force grows with speed squared)
  * SIMULATE 0: real MPU6050 (I2C) + ACS712 current sensor, see docs/wiring.md.
+ * STREAM 1: after each window, also send one "PDM {...}" line with the decision and the raw samples
+ *   (921,600 baud) for the PC: live dashboard, recording real data to retrain the tree
+ *   (src/pdm/rig_stream.py). The PC can send "R" (= RESET button) and "F" (= FAULT button).
  *
  * After a STOP the motor stays stopped until the "RESET" button is pressed (maintenance done; in
  * simulation this also clears the simulated fault).
@@ -20,6 +23,8 @@
 #include "pdm_core.h"
 
 #define SIMULATE 1
+#define STREAM 0
+#define BAUD (STREAM ? 921600 : 115200)
 
 const int PIN_MOTOR = 25;     // PWM to the motor driver (an LED in Wokwi: brightness = speed)
 const int PIN_GREEN = 26;     // healthy
@@ -41,6 +46,12 @@ static float speed_cmd = 100.0f; // %
 static bool stopped = false;
 static int hold = 0; // windows left before the motor may speed up again
 static uint32_t window_count = 0;
+#if STREAM
+static char stream_buf[PDM_STREAM_MAX];
+#endif
+#if !SIMULATE
+static float cur_zero_v = 2.5f; // ACS712 output at 0 A, measured at boot with the motor off
+#endif
 
 static bool pressed(int pin, bool &was_down) { // falling-edge detection, buttons wired to GND
   bool down = digitalRead(pin) == LOW;
@@ -72,12 +83,23 @@ static void read_window() { // 1,024 samples at 1,024 Hz
     next += period_us;
     vib[i] = mpu_read_z_g();
     float volts = analogReadMilliVolts(PIN_CURRENT) / 1000.0f * (5.0f / 3.3f); // undo the divider
-    cur[i] = (volts - 2.5f) / 0.185f;                                           // ACS712-05B: 185 mV/A
+    cur[i] = (volts - cur_zero_v) / 0.185f;                                     // ACS712-05B: 185 mV/A
   }
   float m = 0; // the accelerometer also sees gravity: remove the mean (AC coupling)
   for (int i = 0; i < PDM_N; i++) m += vib[i];
   m /= PDM_N;
   for (int i = 0; i < PDM_N; i++) vib[i] -= m;
+}
+
+static void calibrate_current_zero() { // motor off: whatever the sensor reads now is 0 A
+  analogWrite(PIN_MOTOR, 0);
+  delay(500);
+  float sum = 0;
+  for (int i = 0; i < 1000; i++) {
+    sum += analogReadMilliVolts(PIN_CURRENT) / 1000.0f * (5.0f / 3.3f);
+    delayMicroseconds(500);
+  }
+  cur_zero_v = sum / 1000;
 }
 #endif
 
@@ -88,7 +110,7 @@ static void set_leds(const char *level) {
 }
 
 void setup() {
-  Serial.begin(115200);
+  Serial.begin(BAUD);
   pinMode(PIN_MOTOR, OUTPUT);
   pinMode(PIN_GREEN, OUTPUT);
   pinMode(PIN_YELLOW, OUTPUT);
@@ -97,7 +119,9 @@ void setup() {
   pinMode(PIN_RESET_BTN, INPUT_PULLUP);
   pdm_seed(&rng, 12345);
 #if !SIMULATE
+  analogWriteFrequency(PIN_MOTOR, 20000); // 20 kHz PWM: silent, and far above the 512 Hz we analyse
   mpu_begin();
+  calibrate_current_zero();
 #endif
   Serial.println("Motor monitor ready. FAULT button = next simulated fault, RESET = restart after stop.");
 }
@@ -106,11 +130,17 @@ void loop() {
   static bool fault_down = false, reset_down = false;
   uint32_t start = millis();
 
-  if (pressed(PIN_FAULT_BTN, fault_down)) {
+  char command = 0; // the PC can press the buttons too (dashboard RESET)
+  while (Serial.available()) {
+    char c = (char)Serial.read();
+    if (c == 'R' || c == 'F') command = c;
+  }
+
+  if (pressed(PIN_FAULT_BTN, fault_down) || command == 'F') {
     sim_state = (sim_state + 1) % PDM_N_STATES;
     Serial.printf(">>> simulated state is now: %s\n", PDM_STATE_NAMES[sim_state]);
   }
-  if (pressed(PIN_RESET_BTN, reset_down) && stopped) {
+  if ((pressed(PIN_RESET_BTN, reset_down) || command == 'R') && stopped) {
     stopped = false;
     speed_cmd = 100.0f;
 #if SIMULATE
@@ -120,11 +150,21 @@ void loop() {
     Serial.println(">>> RESET: maintenance done, motor restarted");
   }
 
-  if (stopped) {
+  if (stopped) { // keep measuring the stopped motor (the PC sees it), but no diagnosis
     analogWrite(PIN_MOTOR, 0);
     set_leds("critical");
+#if SIMULATE
+    pdm_simulate_stopped(&rng, vib, cur);
+#else
+    read_window();
+#endif
+    window_count++;
     Serial.println("STOPPED: fix the fault, then press RESET");
-    delay(1000);
+#if STREAM
+    Serial.write(stream_buf, pdm_stream_line(stream_buf, sizeof stream_buf, window_count, -1, 0, 0, 0, 1, vib, cur));
+#endif
+    uint32_t used = millis() - start;
+    if (used < 1000) delay(1000 - used);
     return;
   }
 
@@ -165,6 +205,10 @@ void loop() {
   Serial.printf("pred %-12s %3.0f%% | vib %.3f g  I %.2f A  %4.0f rpm | health %3.0f%% %-8s | speed %3.0f%%%s | %s\n",
                 PDM_STATE_NAMES[state], confidence * 100, f[F_VIB_RMS], f[F_CUR_MEAN], f[F_SPEED_RPM],
                 health, level, speed_cmd, stopped ? " STOP" : "", PDM_ACTIONS[state]);
+#if STREAM
+  Serial.write(stream_buf, pdm_stream_line(stream_buf, sizeof stream_buf, window_count, state, confidence, health,
+                                           speed_cmd, stopped, vib, cur));
+#endif
 
   uint32_t used = millis() - start;
   if (SIMULATE && used < 1000) delay(1000 - used); // real mode: reading the window already takes 1 s

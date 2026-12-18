@@ -61,9 +61,16 @@ def kmeans_states(train: pd.DataFrame, test: pd.DataFrame, ks=range(2, 9), seed:
             "scaler": scaler, "kmeans": km}
 
 
-def run(params: dict) -> dict:
+def run(params: dict, real_dir: str | None = None) -> dict:
+    """Train on simulated windows, or on windows recorded on the real motor (`real_dir`, made by
+    `python -m pdm.rig_stream record`), split per recording in time order."""
     cfg = params["rig"]
-    sets = rig_sets(cfg)
+    if real_dir:
+        from pdm.rig_stream import load_recordings, split_recordings
+
+        sets = split_recordings(load_recordings(real_dir))
+    else:
+        sets = rig_sets(cfg)
     train, val, test = sets["train"], sets["val"], sets["test"]
     tree, depth_table = tune_tree(train, val, cfg["tree_depths"])
     forest = RandomForestClassifier(n_estimators=200, random_state=0, n_jobs=-1)
@@ -71,6 +78,7 @@ def run(params: dict) -> dict:
     km = kmeans_states(train, test)
 
     metrics = {
+        "data": f"real recordings in {real_dir}" if real_dir else "simulated",
         "windows": {name: len(df) for name, df in sets.items()},
         "tree_depths": depth_table.to_dict(orient="records"),
         "tree": {"max_depth": tree.get_depth(), "nodes": int(tree.tree_.node_count),
@@ -93,8 +101,9 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Train the rig models on simulated windows.")
     parser.add_argument("--params", default="params.yaml")
+    parser.add_argument("--real", metavar="DIR", help="train on real recordings (e.g. data/rig/real)")
     args = parser.parse_args()
-    out = run(load_params(args.params))
+    out = run(load_params(args.params), args.real)
     m, tree, test = out["metrics"], out["tree"], out["test"]
 
     print(f"simulated windows: {m['windows']}")

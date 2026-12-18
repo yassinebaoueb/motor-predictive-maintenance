@@ -122,3 +122,29 @@ def test_committed_model_header_compiles_and_recognises_the_states(tmp_path):
                              capture_output=True, text=True, check=True).stdout
         rates.append(np.mean([int(r.split()[-1]) == idx for r in out.splitlines()]))
     assert np.mean(rates) > 0.85, rates
+
+
+@pytest.mark.parametrize("state", ["misalignment", "imbalance", "normal"])
+def test_stream_line_carries_the_window_and_the_decision(harness, rig_tree, state):
+    """The firmware's PDM line, decoded on the PC, gives back the board's window (int16, so tiny
+    rounding) and the board's decision: what the dashboard and the recordings rely on."""
+    from pdm.rig_stream import decode, parse_line
+
+    feats, line = harness("stream", str(STATES.index(state)), "0.9", "0.6", "5").splitlines()
+    board = np.array(feats.split(), dtype=float)
+    w = decode(parse_line(line))
+    assert len(w["vib"]) == len(w["cur"]) == 1024 and not w["stopped"]
+    pc = np.array([w["features"][k] for k in RIG_FEATURES])
+    assert pc == pytest.approx(board, rel=2e-2, abs=2e-3)
+    assert w["prediction"] == rig_tree.predict(pd.DataFrame([w["features"]])[RIG_FEATURES])[0]
+    assert w["t"] == 7 and 0 <= w["health"] <= 100
+
+
+def test_stream_line_of_a_stopped_motor(harness):
+    from pdm.rig_stream import decode, parse_line
+
+    _, line = harness("stream", "-1", "0", "0", "5").splitlines()
+    w = decode(parse_line(line))
+    assert w["stopped"] and w["prediction"] is None and w["level"] == "critical"
+    assert abs(w["features"]["cur_mean"]) < 0.01  # no current through a stopped motor
+
