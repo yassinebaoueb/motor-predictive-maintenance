@@ -172,6 +172,14 @@ const char *pdm_level(float health) {
   return health >= 70 ? "healthy" : (health >= 40 ? "warning" : "critical");
 }
 
+int pdm_level_code(const char *level) { return level[0] == 'c' ? 2 : (level[0] == 'w' ? 1 : 0); }
+
+int pdm_alarm(int level, uint32_t ms) {
+  if (level == 1) return ms < PDM_ALARM_WARNING_MS && ms % 2000u < 150u;
+  if (level == 2) return ms < PDM_ALARM_LOUD_MS ? ms % 500u < 300u : ms % 10000u < 200u;
+  return 0;
+}
+
 /* ---------- simulator (same signatures as simulate_window in src/pdm/rig.py) ---------- */
 
 void pdm_seed(pdm_rng *r, uint32_t seed) { r->s = seed ? seed : 0x9E3779B9u; }
@@ -283,12 +291,12 @@ static int b64_samples(char *out, const float *x, float scale) {
 }
 
 int pdm_stream_line(char *buf, int size, uint32_t t, int state, float confidence, float health,
-                    float speed_cmd, int stopped, const float *vib, const float *cur) {
+                    float speed_cmd, int stopped, int ack, const float *vib, const float *cur) {
   if (size < PDM_STREAM_MAX) return 0;
   int n = snprintf(buf, (size_t)size,
                    "PDM {\"t\":%lu,\"state\":%d,\"conf\":%.4f,\"health\":%.2f,\"speed\":%.2f,"
-                   "\"stopped\":%d,\"fs\":%d,\"vs\":%.0f,\"cs\":%.0f,\"vib\":\"",
-                   (unsigned long)t, state, confidence, health, speed_cmd, stopped, PDM_FS,
+                   "\"stopped\":%d,\"ack\":%d,\"fs\":%d,\"vs\":%.0f,\"cs\":%.0f,\"vib\":\"",
+                   (unsigned long)t, state, confidence, health, speed_cmd, stopped, ack, PDM_FS,
                    PDM_VIB_SCALE, PDM_CUR_SCALE);
   n += b64_samples(buf + n, vib, PDM_VIB_SCALE);
   n += snprintf(buf + n, (size_t)(size - n), "\",\"cur\":\"");

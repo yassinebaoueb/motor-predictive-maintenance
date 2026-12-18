@@ -133,7 +133,7 @@ def test_stream_line_carries_the_window_and_the_decision(harness, rig_tree, stat
     feats, line = harness("stream", str(STATES.index(state)), "0.9", "0.6", "5").splitlines()
     board = np.array(feats.split(), dtype=float)
     w = decode(parse_line(line))
-    assert len(w["vib"]) == len(w["cur"]) == 1024 and not w["stopped"]
+    assert len(w["vib"]) == len(w["cur"]) == 1024 and not w["stopped"] and not w["ack"]
     pc = np.array([w["features"][k] for k in RIG_FEATURES])
     assert pc == pytest.approx(board, rel=2e-2, abs=2e-3)
     assert w["prediction"] == rig_tree.predict(pd.DataFrame([w["features"]])[RIG_FEATURES])[0]
@@ -146,5 +146,18 @@ def test_stream_line_of_a_stopped_motor(harness):
     _, line = harness("stream", "-1", "0", "0", "5").splitlines()
     w = decode(parse_line(line))
     assert w["stopped"] and w["prediction"] is None and w["level"] == "critical"
+    assert w["ack"]  # the harness sends the ACK flag with a stopped motor: a worker silenced the alarm
     assert abs(w["features"]["cur_mean"]) < 0.01  # no current through a stopped motor
 
+
+
+def test_buzzer_patterns_for_the_workers_on_site(harness):
+    ticks = {lvl: harness("alarm", str(lvl), "80000").strip() for lvl in (0, 1, 2)}
+    assert set(ticks[0]) == {"0"}  # healthy: silent
+    warn = ticks[1]
+    assert warn[:3] == "111" and warn[3:40] == "0" * 37 and warn[40] == "1"  # 150 ms beep every 2 s
+    assert set(warn[600:]) == {"0"}  # silent after 30 s (the yellow LED stays on)
+    crit = ticks[2]
+    assert crit[:10] == "1111110000" and crit[1180:1190] == "1111110000"  # fast alarm for 60 s
+    late = crit[1200:]
+    assert late[:4] == "1111" and late[4:200] == "0" * 196  # then a reminder every 10 s

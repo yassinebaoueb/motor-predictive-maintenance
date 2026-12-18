@@ -11,7 +11,9 @@ The board does the whole job alone, every second:
 5. drive the motor with PWM: full speed, slow down, or stop (stays stopped until RESET). After a warning the
    motor may not speed up again for 10 s: slowing down hides an imbalance, which would otherwise make the
    motor go fast, slow, fast...
-6. light the green / yellow / red LED and print one line on the serial monitor
+6. light the green / yellow / red LED, sound the buzzer for the workers on site (warning: short beeps for
+   30 s; critical: alarm for 60 s, then a reminder every 10 s until RESET; a worker presses **ACK** to
+   silence it, the LEDs stay on) and print one line on the serial monitor. The owner, off site, is told on Telegram by the PC: see [automation/README.md](../../automation/README.md)
 
 | File | What it is |
 | --- | --- |
@@ -29,7 +31,7 @@ The board does the whole job alone, every second:
 4. Add three files with the "+" (new file) menu: `pdm_core.h`, `pdm_core.c`, `model.h`, and paste each one.
 5. Press the green play button. The serial monitor prints one line per second.
 6. Press **FAULT** to move to the next simulated state, turn the **SEVERITY** knob, watch the LEDs and the
-   motor LED dim when the board slows the motor down. After a STOP, press **RESET**.
+   motor LED dim when the board slows the motor down, and hear the buzzer. Press **ACK** to silence the alarm. After a STOP, press **RESET**.
 
 In Wokwi the signals come from the simulator built into `pdm_core.c` (`#define SIMULATE 1`), because the
 Wokwi MPU6050 only gives fixed values. The board's own speed command feeds back into the simulated motor,
@@ -64,7 +66,7 @@ streamlit run dashboard/app.py                         # Motor rig tab -> ESP32 
 ```
 
 The dashboard shows what the board measured and decided, recomputes the 13 features from the raw samples
-and re-runs the tree on the PC ("PC agrees"), and its RESET button sends `R` to the board.
+and re-runs the tree on the PC ("PC agrees"); its RESET and ACK buttons send `R` and `A` to the board.
 
 ### Teach the model your motor
 

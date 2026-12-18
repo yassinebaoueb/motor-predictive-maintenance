@@ -29,3 +29,6 @@ Thumbs.db
 # Secrets (Telegram bot token, Kaggle key)
 .env
 kaggle.json
+
+# Demo video takes (large, shared outside git)
+demo_video/

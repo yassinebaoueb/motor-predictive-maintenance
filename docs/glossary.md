@@ -159,3 +159,9 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | Transfer (machine-independent features) | Training on some machines and using the model on another: it works when the inputs mean the same thing on both, like a drift from each machine's own normal. |
 | Commissioning period | The first hours of a new machine, used to learn its own normal before judging it. |
 | Lead time | How long before a failure the first warning comes. |
+| Webhook | A URL that receives data pushed to it (here the PC posts each alert to n8n). |
+| Workflow automation (n8n) | Connecting services with a visual chain of steps (receive alert → format → send Telegram), no server code. |
+| Alert fatigue | Too many alerts make people ignore them, so only status changes are sent, with a cooldown. |
+| Passive buzzer | A small speaker that sounds at the frequency the microcontroller plays (tone()). |
+| Acknowledgement (ACK) | A worker confirms they saw an alarm: it goes quiet, and the owner knows someone is on it. |
+| Escalation | If nobody acknowledges a critical alarm in time (2 min), a reminder goes to the next person up. |

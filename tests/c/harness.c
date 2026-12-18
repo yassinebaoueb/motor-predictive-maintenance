@@ -51,6 +51,10 @@ int main(int argc, char **argv) {
       for (int i = 0; i < PDM_N_FEATURES; i++) printf("%.9g ", f[i]);
       printf("%d\n", s);
     }
+  } else if (!strcmp(argv[1], "alarm") && argc == 4) { /* buzzer on/off every 50 ms for argv[3] ms */
+    int level = atoi(argv[2]), until = atoi(argv[3]);
+    for (int ms = 0; ms < until; ms += 50) putchar(pdm_alarm(level, (uint32_t)ms) ? '1' : '0');
+    putchar('\n');
   } else if (!strcmp(argv[1], "stream") && argc == 6) {
     int state = atoi(argv[2]);
     pdm_rng r;
@@ -67,7 +71,7 @@ int main(int argc, char **argv) {
     }
     for (int i = 0; i < PDM_N_FEATURES; i++) printf("%.9g ", f[i]);
     printf("\n");
-    if (!pdm_stream_line(line, sizeof line, 7, state, conf, health, speed, state < 0, vib, cur)) return 4;
+    if (!pdm_stream_line(line, sizeof line, 7, state, conf, health, speed, state < 0, state < 0, vib, cur)) return 4;
     fputs(line, stdout);
   } else {
     return 2;

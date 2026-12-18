@@ -47,3 +47,8 @@ bridge:
   model_path: models/bridge_model.joblib
   metrics_path: models/bridge_metrics.json
   hours_path: data/rig/fan_hours.csv  # the real fan, one row per hour
+
+# Owner alerts (src/pdm/alerts.py, automation/README.md); the webhook URL goes in .env
+alerts:
+  cooldown_s: 300  # never the same level twice within 5 min
+  escalate_s: 120  # still critical and no ACK after 2 min: remind the owner

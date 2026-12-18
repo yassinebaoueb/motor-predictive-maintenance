@@ -1,0 +1,79 @@
+{
+  "name": "PdM motor alerts → owner's Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pdm-alert",
+        "options": {}
+      },
+      "id": "6f1c2a10-0001-4c1e-9a01-000000000001",
+      "name": "Alert from the PC",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "pdm-alert"
+    },
+    {
+      "parameters": {
+        "jsCode": "const a = $json.body ?? $json;\nconst event = a.event ?? \"status\";\nconst icon = event === \"ack\" ? \"👷\" : event === \"escalation\" ? \"🚨\"\n  : ({ critical: \"⛔\", warning: \"⚠️\", healthy: \"✅\" }[a.level] ?? \"ℹ️\");\nlet title;\nif (a.test) title = \"Test alert: PC → n8n → Telegram works\";\nelse if (event === \"ack\") title = `${a.machine}: alarm acknowledged on site`;\nelse if (event === \"escalation\") title = `${a.machine} still ${a.stopped ? \"STOPPED\" : \"CRITICAL\"}: nobody acknowledged for ${a.minutes >= 1 ? `${a.minutes} min` : `${Math.round(a.minutes * 60)} s`}`;\nelse if (a.level === \"critical\") title = a.stopped ? `${a.machine} STOPPED by the AI` : `${a.machine} is CRITICAL`;\nelse if (a.level === \"warning\") title = `${a.machine}: warning, motor slowed down`;\nelse title = `${a.machine} is back to normal`;\nconst lines = [`${icon} ${title}`, \"\"];\nif (event === \"ack\") {\n  lines.push(\"A worker pressed ACK: the alarm is silenced and the team is on it.\");\n} else if (event === \"escalation\") {\n  lines.push(\"The alarm is sounding but no worker pressed ACK.\", \"➡️ Call the on-site team or the maintenance technician now.\");\n}\nif (a.level !== \"healthy\" || a.test) {\n  lines.push(`Fault: ${a.fault} (${Math.round((a.confidence ?? 0) * 100)}% sure)`);\n}\nif (event === \"status\" || a.test) {\n  lines.push(\n    `Health: ${a.health ?? \"—\"} %`,\n    `Motor speed: ${a.speed} %`,\n    `Action: ${a.action}`,\n    `Status: ${a.previous} → ${a.level}`,\n  );\n}\nlines.push(`Data: ${a.source}`, `Time: ${a.time}`);\nif (event === \"status\" && a.level === \"critical\") {\n  lines.push(\"\", `The workers on site hear the alarm. If nobody presses ACK within ${a.minutes ?? 2} min, you get a reminder.`);\n}\nreturn [{ json: { ...a, text: lines.join(\"\\n\") } }];\n"
+      },
+      "id": "6f1c2a10-0002-4c1e-9a01-000000000002",
+      "name": "Format the message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "PASTE_YOUR_CHAT_ID",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "6f1c2a10-0003-4c1e-9a01-000000000003",
+      "name": "Send to the owner's Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Alert from the PC": {
+      "main": [
+        [
+          {
+            "node": "Format the message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format the message": {
+      "main": [
+        [
+          {
+            "node": "Send to the owner's Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
