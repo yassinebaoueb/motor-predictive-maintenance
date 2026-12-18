@@ -82,7 +82,7 @@ def test_dashboard_runs_without_error(project, monkeypatch):
     monkeypatch.setenv("PDM_PARAMS", str(params_path))
     at = AppTest.from_file(str(APP), default_timeout=120).run()
     assert not at.exception
-    assert len(at.tabs) == 5
+    assert len(at.tabs) == 6
     assert at.selectbox[0].value in set(df["machineID"])
 
     # press Play: the live fragment advances one hour per run
@@ -101,6 +101,31 @@ def test_dashboard_runs_without_error(project, monkeypatch):
     at.button(key="rig_reset").click().run()
     assert not at.exception
     assert at.selectbox(key="rig_fault").value == "normal"  # RESET = the fault was fixed
+
+
+def test_fan_to_fleet_tab_with_a_bridge_model_and_logged_hours(project, tmp_path, monkeypatch):
+    import yaml
+    from streamlit.testing.v1 import AppTest
+
+    from pdm.bridge import FAN_ID, run
+
+    _, params, _, _ = project
+    bridge = {"depths": [4], "model_path": str(tmp_path / "bridge.joblib"),
+              "metrics_path": str(tmp_path / "bridge.json"), "hours_path": str(tmp_path / "hours.csv")}
+    params = {**params, "bridge": bridge, "rig": {"model_path": str(tmp_path / "rig.joblib")}}
+    run(params, n_fans=1, days=30)
+    t = pd.date_range("2026-12-01", periods=60, freq="h")
+    pd.DataFrame({"machineID": FAN_ID, "datetime": t, "windows": 3600, "rotate": 1500.0,
+                  "vibration": [0.05] * 50 + [0.3] * 10, "volt": None, "pressure": None,
+                  "alarm_rotate": 0.0, "alarm_vibration": [0.0] * 50 + [0.9] * 10}).to_csv(
+        bridge["hours_path"], index=False)
+    path = tmp_path / "params.yaml"
+    path.write_text(yaml.safe_dump(params), encoding="utf-8")
+    monkeypatch.setenv("PDM_PARAMS", str(path))
+    at = AppTest.from_file(str(APP), default_timeout=180).run()
+    assert not at.exception
+    labels = [m.label for m in at.metric]
+    assert "Fan failures caught" in labels and "P(failure within 24 h)" in labels
 
 
 def test_replay_starts_before_the_riskiest_hour(project):

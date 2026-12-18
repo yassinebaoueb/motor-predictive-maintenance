@@ -27,7 +27,18 @@ MPU6050 + ACS712 ──> ESP32 (on the board, every second)
                        └─ PWM ──> L298N ──> DC motor   (slow down / stop by itself)
 
 Azure fleet data ──> Python: Random Forest, fuzzy health, expert system, K-Means ──> Streamlit dashboard
+
+ESP32 windows ──every hour──> fan row (rpm, vibration, alarms as error codes)
+                              └─> bridge model (trained on Azure, drift vs own normal) ──> P(failure < 24 h)
 ```
+
+**One system, two levels.** The ESP32 (level 1) decides every second what is wrong and protects the
+motor. Every hour its measurements become one row in the Azure format, and the fleet model (level 2),
+trained on the 100 Azure machines, predicts whether a failure comes within 24 h and on which part
+(`src/pdm/bridge.py`). It reads what carries over between machines: each sensor's drift from the
+machine's own normal (z-score, the fan's normal is learnt in its first 48 h) and the recent errors.
+Tested on simulated fan lives where the failure time is known: 12/12 failures caught, a median of 41 h
+before, the right part 12/12, and 8 % of normal hours flagged (mild faults that never failed included).
 
 ## Repository layout
 
@@ -80,6 +91,8 @@ python -m pdm.rig_models     # simulated motor rig: Decision Tree for the ESP32,
 python -m pdm.export_c       # write the tree to firmware/esp32_pdm/model.h for the ESP32
 python -m pdm.rig_stream monitor --port /dev/ttyUSB0   # real ESP32 (STREAM 1): see firmware/esp32_pdm/README.md
 python -m pdm.rig_models --real data/rig/real          # retrain on windows recorded on the real motor
+python -m pdm.bridge         # fan -> fleet: train on Azure with drift features, test on simulated fan lives
+python -m pdm.bridge log --port /dev/ttyUSB0           # log the real fan, one row per hour
 ```
 
 **Dashboard (Streamlit):**
@@ -99,6 +112,10 @@ Needs a trained model (`python -m pdm.train`). It shows only the test period, ho
   RESET = maintenance done (the fault is fixed, the motor restarts). Source **ESP32**: the same page on
   the real motor, from the board's USB stream (firmware `STREAM 1`), with a PC re-check of every decision;
   source **Replay**: a session recorded with `python -m pdm.rig_stream record`.
+- **Fan → fleet:** the bridge between the two levels: the fleet model's probability of a failure within
+  24 h on a simulated 30-day fan life (failures marked, plus a mild fault that never failed), the drift it
+  reads, and **Your fan**: the real fan's logged hours (saved while the Motor rig tab is connected to the
+  ESP32) and its live prediction once its first 48 h have taught it what is normal.
 - **Fleet:** every machine at the chosen hour, riskiest first, with health level, speed command,
   prediction, expert check and the ground truth (what really failed within 24 h).
 - **Machine:** health gauge, speed, failure probability, sensor drift (z-scores), the actions and

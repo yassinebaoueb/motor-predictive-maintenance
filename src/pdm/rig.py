@@ -45,15 +45,17 @@ RIG_LABEL = "state"
 
 
 def simulate_window(state: str, rng: np.random.Generator, severity: float | None = None,
-                    speed_factor: float | None = None) -> dict:
+                    speed_factor: float | None = None, rpm: float | None = None,
+                    current: float | None = None) -> dict:
     """One second of vibration (g, AC-coupled) and current (A) for a motor in `state`, running at
-    `speed_factor` x full speed (random in SPEED_RANGE if None). Same model as pdm_simulate in C."""
+    `speed_factor` x full speed (random in SPEED_RANGE if None). Same model as pdm_simulate in C.
+    `rpm` and `current` fix the healthy full-speed values of one given motor (random if None)."""
     if state not in STATES:
         raise ValueError(f"unknown state {state!r}, expected one of {STATES}")
     sev = rng.uniform(0.3, 1.0) if severity is None else severity
     sf = rng.uniform(*SPEED_RANGE) if speed_factor is None else speed_factor
-    rpm = rng.uniform(1200, 1800) * sf
-    current = rng.uniform(1.0, 1.4)  # healthy load current
+    rpm = (rng.uniform(1200, 1800) if rpm is None else rpm) * sf
+    current = rng.uniform(1.0, 1.4) if current is None else current  # healthy load current
     if state == "friction":
         rpm *= 1 - 0.04 * sev
         current *= 1 + 0.25 * sev

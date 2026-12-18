@@ -1,4 +1,4 @@
-"""Streamlit dashboard: live replay, motor rig (ESP32 loop), fleet overview, machine detail, analytics.
+"""Streamlit dashboard: live replay, motor rig (ESP32 loop), fan -> fleet bridge, fleet, machine, analytics.
 
 Run from the repo root (inside WSL):
     streamlit run dashboard/app.py
@@ -22,6 +22,15 @@ import streamlit as st
 from pdm.analysis import class_separation, fit_pca, projection_sample
 from pdm.analytics import confusion_table, feature_importance, per_class_scores
 from pdm.anomaly import choose_k, compare, fit_detector
+from pdm.bridge import (
+    COMMISSIONING_H,
+    FAN_PART,
+    FanHourLog,
+    fan_scenarios,
+    load_fan_hours,
+    predict_fan,
+    simulate_fan_life,
+)
 from pdm.config import load_params
 from pdm.data import COMPONENTS, SENSORS, csv_path
 from pdm.features import LABEL, NO_FAILURE, feature_columns
@@ -93,6 +102,20 @@ def get_bundle(path: str) -> dict:
 @st.cache_resource
 def get_rig_tree(path: str):
     return load_rig_tree(path)
+
+
+@st.cache_resource
+def get_bridge(path: str):
+    return load_bundle(path)["model"] if Path(path).exists() else None
+
+
+@st.cache_data(show_spinner="Simulating 30 days of a fan (6 windows per hour through the ESP32 tree)...")
+def get_fan_demo(bridge_path: str, rig_path: str, _model) -> tuple[pd.DataFrame, pd.DataFrame, list]:
+    _, failures, nuisances = fan_scenarios(1, 30, seed=3)[0]
+    hours, fails = simulate_fan_life(get_rig_tree(rig_path), 30, failures, seed=200, nuisances=nuisances)
+    t0 = hours["datetime"].iloc[0]
+    mild = [(t0 + pd.Timedelta(hours=a), t0 + pd.Timedelta(hours=b), f) for a, b, f, _ in nuisances]
+    return predict_fan(_model, hours), fails, mild
 
 
 @st.cache_resource
@@ -324,8 +347,8 @@ st.markdown(
     f'{test["machineID"].nunique()} machines · test period {first:%Y-%m-%d} → {last:%Y-%m-%d}</span></div>',
     unsafe_allow_html=True)
 
-TABS = ["🔴 Live monitor", "⚡ Motor rig (ESP32)", "Fleet", "Machine", "Analytics"]
-live_tab, rig_tab, fleet_tab, machine_tab, analytics_tab = st.tabs(TABS)
+TABS = ["🔴 Live monitor", "⚡ Motor rig (ESP32)", "🔗 Fan → fleet", "Fleet", "Machine", "Analytics"]
+live_tab, rig_tab, bridge_tab, fleet_tab, machine_tab, analytics_tab = st.tabs(TABS)
 
 
 # ---------- live monitor ----------
@@ -763,8 +786,10 @@ def rig_clear() -> None:
     link = s.get("rig_link")
     if link is not None:
         link.close()
+    if "fan_log" in s:
+        s.fan_log.flush()  # keep the hour measured so far
     s.update(rig=RigController(get_rig_tree(RIG_MODEL), seed=0), rig_playing=False, rig_last=None,
-             rig_log=[], rig_hist=[], rig_link=None, rig_error=None)
+             rig_log=[], rig_hist=[], rig_link=None, rig_error=None, fan_log=FanHourLog(FAN_HOURS))
 
 
 def rig_reset() -> None:
@@ -783,6 +808,8 @@ def rig_reset() -> None:
 
 
 RIG_MODEL = params.get("rig", {}).get("model_path", "models/rig_model.joblib")
+BRIDGE_MODEL = params.get("bridge", {}).get("model_path", "models/bridge_model.joblib")
+FAN_HOURS = params.get("bridge", {}).get("hours_path", "data/rig/fan_hours.csv")
 
 with rig_tab:
     if "rig" not in st.session_state:
@@ -869,6 +896,8 @@ with rig_tab:
                 x = pd.DataFrame([w["features"]])[RIG_FEATURES]
                 w["pc_prediction"] = str(rig.tree.predict(x)[0])
                 rig_ingest(w, w["prediction"] or "stopped")
+                if source == ESP32:  # the real fan's hours feed the fleet prediction (Fan -> fleet tab)
+                    s.fan_log.add(w)
         elif not real and source == SIMULATOR and (s.rig_playing or s.rig_last is None):
             rig_ingest(rig.step(s.rig_fault, s.rig_sev), s.rig_fault)
         out = s.rig_last
@@ -923,3 +952,104 @@ with rig_tab:
                 st.code("\n".join(s.rig_link.messages[-12:]), language=None)
 
     rig_view()
+
+
+# ---------- fan -> fleet: the edge feeds the failure prediction ----------
+
+def fan_prob_chart(pred: pd.DataFrame, fails: pd.DataFrame, title: str, mild=()) -> go.Figure:
+    fig = go.Figure()
+    for a, b, fault in mild:  # honest: a fault that came and went without a failure
+        fig.add_vrect(x0=a, x1=b, fillcolor="rgba(156,156,156,0.12)", line_width=0)
+        fig.add_annotation(x=a, y=1.02, yref="paper", showarrow=False, xanchor="left",
+                           text=f"mild {fault}, never failed", font=dict(size=11, color=MUTED))
+    for _, f in fails.iterrows():
+        fig.add_vrect(x0=f["datetime"] - pd.Timedelta(hours=24), x1=f["datetime"], fillcolor=BAND,
+                      line_width=0)
+        fig.add_vline(x=f["datetime"], line=dict(color=LEVELS["critical"]["color"], dash="dot", width=1.5))
+        fig.add_annotation(x=f["datetime"], y=1.02, yref="paper", showarrow=False, xanchor="right",
+                           text=f"⛔ {f['fault']} failure", font=dict(size=11, color="#e8eaed"))
+    fig.add_hline(y=0.5, line=dict(color=AXIS, dash="dash", width=1))
+    fig.add_trace(go.Scatter(x=pred["datetime"], y=pred["failure_prob"], mode="lines",
+                             name="P(failure < 24 h)", line=dict(color=LINE, width=2),
+                             customdata=pred["component"],
+                             hovertemplate="%{y:.0%} · most likely %{customdata}<extra></extra>"))
+    fig = style(fig, title, 260)
+    fig.update_yaxes(range=[0, 1.05], tickformat=".0%")
+    return fig
+
+
+def fan_drift_chart(pred: pd.DataFrame, fails: pd.DataFrame) -> go.Figure:
+    fig = go.Figure()
+    for _, f in fails.iterrows():
+        fig.add_vline(x=f["datetime"], line=dict(color=LEVELS["critical"]["color"], dash="dot", width=1.5))
+    for col, name, color in (("vibration_z_24h", "vibration", LINE), ("rotate_z_24h", "rotation", CURRENT)):
+        fig.add_trace(go.Scatter(x=pred["datetime"], y=pred[col], mode="lines", name=name,
+                                 line=dict(color=color, width=2),
+                                 hovertemplate=f"{name}: z = %{{y:.1f}}<extra></extra>"))
+    return style(fig, "What the fleet model reads: 24 h mean vs the fan's own normal (z-score)", 230)
+
+
+with bridge_tab:
+    st.markdown("##### One system, two levels")
+    st.caption("The ESP32 (level 1) decides every second what is wrong mechanically and protects the motor. "
+               "Every hour its measurements are summed up like an Azure telemetry row: rotation = the rpm "
+               "measured from the current, vibration = the mean RMS, and its alarms become error codes. "
+               "The fleet model (level 2), trained on the 100 Azure machines, then predicts every hour "
+               "whether a failure comes within 24 h and on which part. Its inputs are what carries over "
+               "between machines: each sensor's drift from the machine's OWN normal (learnt during the "
+               "first 48 h) and the recent errors, not raw values in Azure units.")
+    bridge_model = get_bridge(BRIDGE_MODEL)
+    if bridge_model is None:
+        st.info("No bridge model yet: run `python -m pdm.bridge` once (about 30 s), then reload.")
+    else:
+        bm = get_metrics(params.get("bridge", {}).get("metrics_path", "models/bridge_metrics.json")) or {}
+        pred, fails, mild = get_fan_demo(BRIDGE_MODEL, RIG_MODEL, bridge_model)
+        k1, k2, k3, k4 = st.columns(4)
+        if "test" in bm:
+            k1.metric("Fleet model · Azure test", f"F1 {bm['test']['macro_f1']:.3f}",
+                      help="Macro F1 on the Azure test period, with drift features only")
+        if "fans" in bm:
+            f6 = bm["fans"]
+            k2.metric("Fan failures caught", f"{f6['caught']} / {f6['failures']}",
+                      help="Simulated fan lives (python -m pdm.bridge): an alarm in the 24 h before")
+            k3.metric("Median warning", f"{f6['median_lead_h']:.0f} h before")
+            k4.metric("False alarms", f"{f6['false_alarm_rate']:.1%} of hours",
+                      help="Hours flagged far from any failure, mild faults that never failed included")
+        st.markdown('<span class="pill" style="background:#474747;color:#fff">SIMULATED FAN</span> &nbsp; '
+                    "30 days of one fan, failure times known in advance: the model only sees the past hours "
+                    "at each point, so this is a test on the future.", unsafe_allow_html=True)
+        st.plotly_chart(fan_prob_chart(pred, fails, "Fleet model on the fan: probability of a failure "
+                                       "within 24 h (blue: the 24 h it should warn in)", mild),
+                        width="stretch", key="fan_prob")
+        st.plotly_chart(fan_drift_chart(pred, fails), width="stretch", key="fan_drift")
+        rows = [{"failure": f"{f['datetime']:%b %d %H:00}", "fault": f["fault"],
+                 "part": FAN_PART[f["component"]],
+                 "caught": "✅" if pred.loc[(pred["datetime"] < f["datetime"]) &
+                                            (pred["datetime"] >= f["datetime"] - pd.Timedelta(hours=24)),
+                                            "failure_prob"].ge(0.5).any() else "❌"}
+                for _, f in fails.iterrows()]
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+        st.markdown("##### Your fan")
+        hours = load_fan_hours(FAN_HOURS)
+        if hours is None:
+            st.caption(f"Nothing logged yet. While the Motor rig tab is connected to the ESP32, every clock "
+                       f"hour is saved to `{FAN_HOURS}` (or run `python -m pdm.bridge log --port COM5`). The "
+                       f"first {COMMISSIONING_H} h teach the model this fan's normal; the prediction starts "
+                       f"after that.")
+        elif len(hours) <= COMMISSIONING_H:
+            st.markdown('<span class="pill" style="background:#0aac23;color:#fff">REAL SENSOR DATA</span>',
+                        unsafe_allow_html=True)
+            st.progress(len(hours) / COMMISSIONING_H,
+                        f"Learning this fan's normal: {len(hours)} / {COMMISSIONING_H} h logged")
+        else:
+            live = predict_fan(bridge_model, hours)
+            now = live.iloc[-1]
+            st.markdown('<span class="pill" style="background:#0aac23;color:#fff">REAL SENSOR DATA</span> '
+                        f"&nbsp; {len(hours)} h logged · last hour {now['datetime']:%Y-%m-%d %H:00}",
+                        unsafe_allow_html=True)
+            c1, c2 = st.columns(2)
+            c1.metric("P(failure within 24 h)", f"{now['failure_prob']:.0%}")
+            c2.metric("Most likely part", FAN_PART[now["component"]])
+            st.plotly_chart(fan_prob_chart(live, fails.iloc[0:0], "Your fan: probability of a failure "
+                                           "within 24 h"), width="stretch", key="fan_live")

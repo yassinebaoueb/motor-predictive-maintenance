@@ -155,3 +155,7 @@ Every new term we meet while building the project, in plain words. Add to it as 
 | Calibration | Measuring a sensor's offset or a motor's constant (current zero, ripples per turn) once, before use. |
 | Aliasing | A frequency above half the sampling rate shows up as a false lower frequency; a low-pass filter prevents it. |
 | Domain shift (sim-to-real gap) | A model trained on simulated data meets real data that looks different, so it must be retrained or adapted. |
+| Edge vs fleet level | Edge: decisions on the device every second (protect the motor). Fleet: hourly data from many machines, to plan maintenance. |
+| Transfer (machine-independent features) | Training on some machines and using the model on another: it works when the inputs mean the same thing on both, like a drift from each machine's own normal. |
+| Commissioning period | The first hours of a new machine, used to learn its own normal before judging it. |
+| Lead time | How long before a failure the first warning comes. |
