@@ -86,6 +86,10 @@ def run(params: dict, real_dir: str | None = None) -> dict:
         "random_forest": {"test": evaluate(forest, test[RIG_FEATURES], test[RIG_LABEL])},
         "kmeans": {"k": km["k"], "silhouette": km["silhouette"], "test_adjusted_rand": km["ari"]},
     }
+    if real_dir and Path(cfg["model_path"]).exists():
+        # "before": the tree we had (trained on simulated windows) on the same real test windows
+        old = joblib.load(cfg["model_path"])
+        metrics["previous_tree_on_real_test"] = evaluate(old["model"], test[old["features"]], test[RIG_LABEL])
     Path(cfg["model_path"]).parent.mkdir(parents=True, exist_ok=True)
     joblib.dump({"model": tree, "features": RIG_FEATURES, "states": STATES,
                  "kmeans": km["kmeans"], "scaler": km["scaler"]}, cfg["model_path"])
@@ -106,13 +110,16 @@ def main() -> None:
     out = run(load_params(args.params), args.real)
     m, tree, test = out["metrics"], out["tree"], out["test"]
 
-    print(f"simulated windows: {m['windows']}")
+    print(f"{m['data']}: {m['windows']}")
     print("\nDecision Tree depth, chosen on validation:")
     for r in m["tree_depths"]:
         print(f"  depth {r['max_depth']}: {r['nodes']:>3} nodes, val macro F1 {r['val_macro_f1']:.3f}")
     t, rf = m["tree"], m["random_forest"]["test"]
     print(f"\nchosen tree: depth {t['max_depth']}, {t['nodes']} nodes")
     print(f"test macro F1: tree {t['test']['macro_f1']:.3f} | random forest (200 trees) {rf['macro_f1']:.3f}")
+    if "previous_tree_on_real_test" in m:
+        print(f"before (the previous tree, e.g. trained on simulation) on the same real test windows: "
+              f"macro F1 {m['previous_tree_on_real_test']['macro_f1']:.3f}")
     cm = confusion_matrix(test[RIG_LABEL], tree.predict(test[RIG_FEATURES]), labels=STATES)
     print("\ntree confusion matrix on the test windows (rows = true state):")
     print(pd.DataFrame(cm, index=STATES, columns=STATES).to_string())

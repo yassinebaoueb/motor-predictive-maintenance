@@ -39,6 +39,8 @@ so slowing down really reduces an imbalance (its force grows with the square of 
 
 ## Run it on a real ESP32
 
+Step by step for the hardware day, with checks: [docs/monday_runbook.md](../../docs/monday_runbook.md).
+
 1. Wire the parts as in [docs/wiring.md](../../docs/wiring.md) and set `#define SIMULATE 0`.
    At boot, with the motor still off, the board measures the current sensor's zero (the ACS712 drifts a
    little from 2.5 V) and sets the motor PWM to 20 kHz (above what it analyses, and silent).
@@ -78,6 +80,7 @@ python -m pdm.rig_stream calibrate --port /dev/ttyUSB0   # healthy motor: ripple
 python -m pdm.rig_stream record --port /dev/ttyUSB0 --label normal --seconds 300
 python -m pdm.rig_stream record --port /dev/ttyUSB0 --label imbalance --seconds 300
 ...                                                       # misalignment, looseness, friction, overload
+python -m pdm.rig_stream session --port /dev/ttyUSB0      # or: all 6 states in one guided run
 python -m pdm.rig_models --real data/rig/real            # each recording split in time order
 python -m pdm.export_c                                   # new model.h: flash it
 ```

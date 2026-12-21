@@ -18,8 +18,21 @@ The same circuit runs in the Wokwi simulator: [firmware/esp32_pdm/diagram.json](
 | FAULT button (simulation only) | one side / other side | GPIO 14 / GND |
 | RESET button | one side / other side | GPIO 13 / GND |
 | ACK button (a worker silences the alarm) | one side / other side | GPIO 4 / GND |
-| LEDs + 220 Ohm | green / yellow / red | GPIO 26 / 27 / 33 |
-| Active buzzer module (alarm for the workers; passive also works with `BUZZER_ACTIVE 0`) | VCC / GND / I/O | 5V / GND / GPIO 32 |
+| LEDs + 220 Ohm to 1 kOhm (1 kOhm is dimmer but fine) | green / yellow / red | GPIO 26 / 27 / 33 |
+| Passive buzzer module MH-FMD, low-level trigger (alarm for the workers, driven with `tone()`; an active module works with `BUZZER_ACTIVE 1`) | VCC / GND / I/O | 3V3 / GND / GPIO 32 |
+
+"5V" is the DevKit pin printed **VIN** (next to GND, at the USB end): with USB plugged in it gives about
+5 V. Do not confuse it with **VN** (next to VP, at the other end), which is a sensor input.
+
+The buzzer module is passive (tested: it sounds with `tone()`, not with a plain LOW) and switches with a
+PNP transistor whose emitter is on VCC. Between tones the firmware holds the pin **HIGH** so the
+transistor is off (`BUZZER_ACTIVE_LOW 1`). Power it from **3V3**, not 5 V: with VCC = 5 V the ESP32's
+HIGH (3.3 V) is still 1.7 V below VCC, so the transistor never fully turns off and current keeps flowing
+through the buzzer.
+
+The 12 x 12 mm push buttons with flat (SMD) legs do not fit the breadboard: push two female jumper ends
+onto two **diagonal** legs (opposite corners are always the two sides of the switch), or use 6 x 6 mm
+through-hole buttons. No resistor is needed: the pins use the ESP32's internal pull-up (`INPUT_PULLUP`).
 
 In Wokwi a white LED on GPIO 25 stands for the motor: its brightness is the PWM speed.
 
