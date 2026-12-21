@@ -13,6 +13,7 @@ socket://host:port, or rfc2217://localhost:4000 (the Wokwi for VS Code serial po
 
     python -m pdm.rig_stream monitor --port /dev/ttyUSB0
     python -m pdm.rig_stream record --port /dev/ttyUSB0 --label imbalance --seconds 300
+    python -m pdm.rig_stream session --port /dev/ttyUSB0 --seconds 300   # all 6 states, guided
     python -m pdm.rig_stream calibrate --port /dev/ttyUSB0
 """
 
@@ -149,6 +150,31 @@ def record(link, label: str, seconds: int, out_dir: str = "data/rig/real") -> Pa
     return path
 
 
+FAULT_SETUP = {  # how to create each state on the real rig (docs/wiring.md)
+    "normal": "healthy motor, propeller clean, all screws tight",
+    "imbalance": "stick a coin or blu-tack on ONE blade of the propeller",
+    "misalignment": "shift the motor a few mm off its axis (loosen, move, re-tighten)",
+    "looseness": "loosen the motor clamp screws (or put the motor on foam)",
+    "friction": "press a piece of felt lightly against the shaft or the hub",
+    "overload": "hold the shaft lightly or add a heavier disc",
+}
+
+
+def session(link, seconds: int = 300, out_dir: str = "data/rig/real", states=STATES, ask=input) -> list[Path]:
+    """Record every state one after the other: tells you how to set up the fault, waits for Enter,
+    throws away what arrived while you were working on the motor, then records `seconds`."""
+    paths = []
+    for i, state in enumerate(states, 1):
+        ask(f"\n[{i}/{len(states)}] {state.upper()}: {FAULT_SETUP[state]}.\n"
+            f"Motor running and set up? Press Enter to record {seconds} s ... ")
+        link.payloads()  # windows from while the fault was being set up: not this state
+        paths.append(record(link, state, seconds, out_dir))
+    print(f"\nAll {len(paths)} states recorded. Next:\n"
+          f"  python -m pdm.rig_models --real {out_dir}   # retrain the tree on your motor\n"
+          f"  python -m pdm.export_c                          # new model.h, then re-flash the ESP32")
+    return paths
+
+
 def load_recordings(folder: str) -> pd.DataFrame:
     """Every recorded window of every *.jsonl in `folder` -> features, state, file, order in the file."""
     rows = []
@@ -191,7 +217,7 @@ def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description="Read the ESP32 stream (firmware with STREAM 1).")
-    parser.add_argument("command", choices=["monitor", "record", "calibrate"])
+    parser.add_argument("command", choices=["monitor", "record", "session", "calibrate"])
     parser.add_argument("--port", required=True, help="COM5, /dev/ttyUSB0, rfc2217://localhost:4000 ...")
     parser.add_argument("--baud", type=int, default=BAUD)
     parser.add_argument("--label", choices=STATES, help="record: the motor's true state")
@@ -208,6 +234,9 @@ def main() -> None:
         if not args.label:
             parser.error("record needs --label")
         record(link, args.label, args.seconds, args.out)
+        return
+    if args.command == "session":
+        session(link, args.seconds, args.out)
         return
     ratios = []
     try:

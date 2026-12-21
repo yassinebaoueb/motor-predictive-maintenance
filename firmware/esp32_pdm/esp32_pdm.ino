@@ -39,9 +39,14 @@ const int PIN_CURRENT = 35;   // ACS712 output through a 5 V -> 3.3 V divider (A
 const int PIN_BUZZER = 32;    // buzzer module: the alarm for the workers next to the machine
 const int PIN_ACK_BTN = 4;    // ACK: a worker silences the alarm ("we are on it"); the LEDs stay on
 const int BUZZER_HZ = 2700;   // loudest tone of a small piezo (passive buzzer only)
-// Real rig: active buzzer module (beeps by itself on HIGH). Wokwi: its buzzer needs a tone(), like a
-// passive one. Set to 0 on the real rig if you use a passive buzzer.
-#define BUZZER_ACTIVE (!SIMULATE)
+// Our MH-FMD module is PASSIVE (tested 20 Dec: it beeps with tone(), not with a plain LOW), like the
+// Wokwi buzzer, so the alarm is a tone(). Set to 1 for an active module that beeps by itself.
+#define BUZZER_ACTIVE 0
+// The module is "low-level trigger" (printed on it): its transistor conducts on LOW, so the pin idles
+// HIGH between tones (no current through the buzzer). Set to 0 for a module triggered by HIGH.
+#define BUZZER_ACTIVE_LOW 1
+#define BUZZER_ON (BUZZER_ACTIVE_LOW ? LOW : HIGH)
+#define BUZZER_OFF (BUZZER_ACTIVE_LOW ? HIGH : LOW)
 
 const float NOMINAL_CURRENT = 1.2f; // A, healthy load current (calibrate on the real motor)
 const int HOLD_WINDOWS = 10;        // after a warning, stay slowed down at least 10 s before speeding up
@@ -139,10 +144,15 @@ static void alarm_task(void *) {
     bool want = !alarm_acked && pdm_alarm(alarm_level, millis() - alarm_since);
     if (want != on) {
 #if BUZZER_ACTIVE
-      digitalWrite(PIN_BUZZER, want ? HIGH : LOW);
+      digitalWrite(PIN_BUZZER, want ? BUZZER_ON : BUZZER_OFF);
 #else
-      if (want) tone(PIN_BUZZER, BUZZER_HZ);
-      else noTone(PIN_BUZZER);
+      if (want) {
+        tone(PIN_BUZZER, BUZZER_HZ);
+      } else {
+        noTone(PIN_BUZZER);
+        pinMode(PIN_BUZZER, OUTPUT); // noTone releases the pin: drive it back to the idle level
+        digitalWrite(PIN_BUZZER, BUZZER_OFF);
+      }
 #endif
       on = want;
     }
@@ -159,6 +169,7 @@ void setup() {
   pinMode(PIN_FAULT_BTN, INPUT_PULLUP);
   pinMode(PIN_RESET_BTN, INPUT_PULLUP);
   pinMode(PIN_BUZZER, OUTPUT);
+  digitalWrite(PIN_BUZZER, BUZZER_OFF); // idle HIGH: a low-trigger module stays off from boot
   pinMode(PIN_ACK_BTN, INPUT_PULLUP);
   xTaskCreate(alarm_task, "alarm", 2048, nullptr, 1, nullptr);
   pdm_seed(&rng, 12345);

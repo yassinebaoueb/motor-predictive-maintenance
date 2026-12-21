@@ -84,6 +84,8 @@ def test_tree_can_be_retrained_on_real_recordings(tmp_path):
     assert out["metrics"]["data"].startswith("real recordings")
     assert out["metrics"]["tree"]["test"]["macro_f1"] > 0.8
     assert (tmp_path / "rig.joblib").exists()
+    again = run(params, str(rec))  # a second run scores the tree it replaces: the "before" number
+    assert again["metrics"]["previous_tree_on_real_test"]["macro_f1"] > 0.8
 
 
 def test_serial_link_reads_whole_lines_and_keeps_board_messages():
@@ -102,3 +104,27 @@ def test_serial_link_reads_whole_lines_and_keeps_board_messages():
     link.send(RESET_COMMAND)
     assert link.port.read(10) == RESET_COMMAND
     link.close()
+
+
+def test_session_records_each_state_in_its_own_file(tmp_path):
+    """The guided session: one prompt and one labelled recording per state, set-up windows thrown away."""
+    from pdm.rig_stream import session
+
+    w = simulate_window("normal", np.random.default_rng(5), severity=0.0, speed_factor=1.0)
+    payload = parse_line(_line(w, "normal"))
+
+    class FakeLink:
+        def __init__(self):
+            self.calls = 0
+
+        def payloads(self):
+            self.calls += 1
+            return [payload]
+
+    prompts = []
+    paths = session(FakeLink(), seconds=1, out_dir=str(tmp_path), states=["normal", "friction"],
+                    ask=prompts.append)
+    assert len(prompts) == 2 and "FRICTION" in prompts[1]
+    assert [p.name.split("_")[0] for p in paths] == ["normal", "friction"]
+    df = load_recordings(str(tmp_path))
+    assert set(df["state"]) == {"normal", "friction"}

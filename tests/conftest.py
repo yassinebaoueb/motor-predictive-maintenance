@@ -29,6 +29,13 @@ def _write_fake_raw(raw_dir):
         df.to_csv(csv_path(raw_dir, name), index=False)
 
 
+@pytest.fixture(autouse=True)
+def no_real_alerts(monkeypatch):
+    """Tests never reach the owner's Telegram: the dashboard test would otherwise read the real .env and
+    post its simulated alerts to n8n. Port 9 refuses at once; tests that need a URL set their own."""
+    monkeypatch.setenv("PDM_ALERT_WEBHOOK", "http://127.0.0.1:9/tests-never-alert")
+
+
 @pytest.fixture
 def write_fake_raw():
     """Function that writes the 5 fake CSVs into a folder."""
