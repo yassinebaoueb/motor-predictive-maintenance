@@ -188,16 +188,7 @@ What the board does every second:
 streamlit run dashboard/app.py
 ```
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/figures/dashboard_live.jpg" alt="Live monitor: a machine replayed up to its failure, health 12 %, motor stopped, component 2 predicted"><br><sub><b>Live monitor:</b> a real machine replayed hour by hour: as the failure approaches, the health drops to 12 %, the motor is stopped and the failing part (comp2) is named, confirmed by the expert system.</sub></td>
-    <td width="50%"><img src="docs/figures/dashboard_rig.jpg" alt="Motor rig tab: friction diagnosed with 100 % confidence, health 50 %, motor slowed to 50 %"><br><sub><b>Motor rig (ESP32):</b> friction diagnosed (100 % sure), the motor slowed to 50 %, the spectrum bands following the speed, the decision log and the alerts.</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/figures/dashboard_bridge.jpg" alt="Fan to fleet: 12 of 12 failures caught, 41 h before, on a simulated 30-day fan life"><br><sub><b>Fan → fleet:</b> the fleet model on 30 days of a fan: it warns before each real failure and reads the drift from the fan's own normal.</sub></td>
-    <td width="50%"><img src="docs/figures/dashboard_fleet.jpg" alt="Fleet view: 100 machines, riskiest first, with health, speed command, prediction, expert check and ground truth"><br><sub><b>Fleet:</b> 100 machines, riskiest first: health, speed command, prediction, expert check, and what really failed.</sub></td>
-  </tr>
-</table>
+Full-size screenshots of the main views are in [At a glance](#at-a-glance).
 
 | Tab | What you see |
 | --- | --- |
