@@ -45,7 +45,7 @@ This project does it on two levels, from a tiny DC motor to a fleet of 100 indus
 
   | Capability | Technique | Course chapter |
   | --- | --- | --- |
-  | Fault diagnosis | undersampling, KNN, Logistic Regression and reference models compared | Ch. 5 classification |
+  | Fault diagnosis | Decision Tree, KNN, Logistic Regression, Random Forest | Ch. 5 classification |
   | Health score 0-100 % and speed command | Mamdani fuzzy inference (scikit-fuzzy, and in C on the ESP32) | Ch. 3 fuzzy logic |
   | Explanation of every decision | Expert system with forward chaining | Ch. 2 knowledge-based systems |
   | Unknown-fault detection | K-Means "normal" profile, distance to centroid | Ch. 5 clustering |
