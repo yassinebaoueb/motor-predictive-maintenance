@@ -268,3 +268,9 @@ Details: [data/README.md](data/README.md).
 ## Author
 
 **Yassine Baouab**, 4th year Computer Science, AI Foundations 2026-2027.
+
+- 📧 Email: [yassinebaoueb736@gmail.com](mailto:yassinebaoueb736@gmail.com)
+- 💼 LinkedIn: [linkedin.com/in/yassine-baoueb](https://www.linkedin.com/in/yassine-baoueb/)
+- 🐙 GitHub: [@yassinebaoueb](https://github.com/yassinebaoueb)
+
+Questions, feedback or internship opportunities: feel free to reach out.
