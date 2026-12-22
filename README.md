@@ -17,9 +17,7 @@ slows the motor down by itself before it breaks, and warns the owner on Telegram
 
 </div>
 
-<!-- DEMO VIDEO: put the LinkedIn / YouTube link here, e.g.
-> **Demo video:** [watch the 2-minute demo](https://...)
--->
+https://github.com/user-attachments/assets/ffe8c1bf-dbb8-4277-ab61-89806f1346b4
 
 ---
 
