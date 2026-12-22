@@ -26,6 +26,10 @@
 
 #define SIMULATE 1
 #define STREAM 0
+// CONTROL 1: the AI drives the motor (slow down, STOP) and the buzzer. CONTROL 0 = recording mode on the
+// real rig: the motor stays at full speed whatever the (not yet retrained) model says, the buzzer stays
+// silent, and the LEDs and the serial report still show the prediction.
+#define CONTROL 1
 #define BAUD (STREAM ? 921600 : 115200)
 
 const int PIN_MOTOR = 25;     // PWM to the motor driver (an LED in Wokwi: brightness = speed)
@@ -40,13 +44,14 @@ const int PIN_BUZZER = 32;    // buzzer module: the alarm for the workers next t
 const int PIN_ACK_BTN = 4;    // ACK: a worker silences the alarm ("we are on it"); the LEDs stay on
 const int BUZZER_HZ = 2700;   // loudest tone of a small piezo (passive buzzer only)
 // Our MH-FMD module is PASSIVE (tested 20 Dec: it beeps with tone(), not with a plain LOW), like the
-// Wokwi buzzer, so the alarm is a tone(). Set to 1 for an active module that beeps by itself.
+// Wokwi buzzer, so the alarm is a 2.7 kHz square wave. Set to 1 for an active module that beeps by itself.
 #define BUZZER_ACTIVE 0
 // The module is "low-level trigger" (printed on it): its transistor conducts on LOW, so the pin idles
 // HIGH between tones (no current through the buzzer). Set to 0 for a module triggered by HIGH.
 #define BUZZER_ACTIVE_LOW 1
 #define BUZZER_ON (BUZZER_ACTIVE_LOW ? LOW : HIGH)
 #define BUZZER_OFF (BUZZER_ACTIVE_LOW ? HIGH : LOW)
+#define BUZZER_SILENT_DUTY (BUZZER_ACTIVE_LOW ? 255 : 0) // 8-bit PWM: 255 = always HIGH, 0 = always LOW
 
 const float NOMINAL_CURRENT = 1.2f; // A, healthy load current (calibrate on the real motor)
 const int HOLD_WINDOWS = 10;        // after a warning, stay slowed down at least 10 s before speeding up
@@ -81,7 +86,7 @@ static bool pressed(int pin, bool &was_down) { // falling-edge detection, button
 static void mpu_begin() {
   Wire.begin(21, 22, 400000);
   Wire.beginTransmission(MPU_ADDR); Wire.write(0x6B); Wire.write(0); Wire.endTransmission();   // wake up
-  Wire.beginTransmission(MPU_ADDR); Wire.write(0x1C); Wire.write(0); Wire.endTransmission();   // +-2 g
+  Wire.beginTransmission(MPU_ADDR); Wire.write(0x1C); Wire.write(0x08); Wire.endTransmission(); // +-4 g: the real rig shakes ~1-1.5 g RMS
   Wire.beginTransmission(MPU_ADDR); Wire.write(0x1A); Wire.write(1); Wire.endTransmission();   // DLPF 184 Hz
 }
 
@@ -89,7 +94,7 @@ static float mpu_read_z_g() {
   Wire.beginTransmission(MPU_ADDR); Wire.write(0x3F); Wire.endTransmission(false);
   Wire.requestFrom(MPU_ADDR, (uint8_t)2);
   int16_t raw = (Wire.read() << 8) | Wire.read();
-  return raw / 16384.0f; // LSB per g at +-2 g
+  return raw / 8192.0f; // LSB per g at +-4 g
 }
 
 static void read_window() { // 1,024 samples at 1,024 Hz
@@ -141,18 +146,15 @@ static void alarm_task(void *) {
       alarm_acked = true;
       ack_event = true;
     }
-    bool want = !alarm_acked && pdm_alarm(alarm_level, millis() - alarm_since);
+    bool want = CONTROL && !alarm_acked && pdm_alarm(alarm_level, millis() - alarm_since);
     if (want != on) {
 #if BUZZER_ACTIVE
       digitalWrite(PIN_BUZZER, want ? BUZZER_ON : BUZZER_OFF);
 #else
-      if (want) {
-        tone(PIN_BUZZER, BUZZER_HZ);
-      } else {
-        noTone(PIN_BUZZER);
-        pinMode(PIN_BUZZER, OUTPUT); // noTone releases the pin: drive it back to the idle level
-        digitalWrite(PIN_BUZZER, BUZZER_OFF);
-      }
+      // A square wave at BUZZER_HZ to beep, a constant level (0 % or 100 % duty) for silence. No
+      // tone()/noTone(): on core 3.x noTone() detaches the pin from its own task, and our pinMode()
+      // right after it freed the same LEDC bus twice ("CORRUPT HEAP" reboot on the real rig, 21 Dec).
+      ledcWrite(PIN_BUZZER, want ? 128 : BUZZER_SILENT_DUTY);
 #endif
       on = want;
     }
@@ -170,8 +172,12 @@ void setup() {
   pinMode(PIN_RESET_BTN, INPUT_PULLUP);
   pinMode(PIN_BUZZER, OUTPUT);
   digitalWrite(PIN_BUZZER, BUZZER_OFF); // idle HIGH: a low-trigger module stays off from boot
+#if !BUZZER_ACTIVE
+  ledcAttach(PIN_BUZZER, BUZZER_HZ, 8); // once, here: the alarm task then only changes the duty
+  ledcWrite(PIN_BUZZER, BUZZER_SILENT_DUTY);
+#endif
   pinMode(PIN_ACK_BTN, INPUT_PULLUP);
-  xTaskCreate(alarm_task, "alarm", 2048, nullptr, 1, nullptr);
+  xTaskCreate(alarm_task, "alarm", 4096, nullptr, 1, nullptr);
   pdm_seed(&rng, 12345);
 #if !SIMULATE
   analogWriteFrequency(PIN_MOTOR, 20000); // 20 kHz PWM: silent, and far above the 512 Hz we analyse
@@ -245,7 +251,9 @@ void loop() {
   pdm_health(f[F_VIB_RMS], f[F_CUR_MEAN] / NOMINAL_CURRENT, fault, &health, &speed);
   const char *level = pdm_level(health);
 
-  if (speed < 20.0f) { // the fuzzy controller asks to stop: latch until RESET
+  if (!CONTROL) {
+    speed_cmd = 100.0f; // recording: constant full speed, never stop
+  } else if (speed < 20.0f) { // the fuzzy controller asks to stop: latch until RESET
     stopped = true;
     speed_cmd = 0.0f;
   } else {
