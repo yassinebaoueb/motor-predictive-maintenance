@@ -21,12 +21,15 @@ https://github.com/user-attachments/assets/ffe8c1bf-dbb8-4277-ab61-89806f1346b4
 
 ## At a glance
 
-<table>
-  <tr>
-    <td width="38%" align="center"><a href="#hardware"><img src="docs/figures/rig.jpg" alt="The real ESP32 motor rig"></a><br><sub><b>The hardware:</b> ESP32, MPU6050 vibration sensor, ACS712 current sensor, L298N driver, DC motor, LEDs and buzzer.</sub></td>
-    <td width="62%" align="center"><a href="#dashboard"><img src="docs/figures/dashboard_overview.jpg" alt="The four main dashboard views"></a><br><sub><b>The dashboard:</b> live replay of a machine failing, the ESP32 motor rig, the fan-to-fleet bridge and the 100-machine fleet. Click for the full-size views.</sub></td>
-  </tr>
-</table>
+<p align="center"><a href="#hardware"><img src="docs/figures/rig.jpg" alt="The real ESP32 motor rig" width="70%"></a><br><sub><b>The hardware:</b> ESP32, MPU6050 vibration sensor, ACS712 current sensor, L298N driver, DC motor, LEDs and buzzer.</sub></p>
+
+<p align="center"><img src="docs/figures/dashboard_live.jpg" alt="Dashboard: live monitor"><br><sub><b>Dashboard, live monitor:</b> a real machine replayed hour by hour up to its failure: health 12 %, motor stopped, failing part (comp2) named and confirmed by the expert system.</sub></p>
+
+<p align="center"><img src="docs/figures/dashboard_rig.jpg" alt="Dashboard: ESP32 motor rig"><br><sub><b>Dashboard, motor rig (ESP32):</b> friction diagnosed, the motor slowed to 50 %, spectrum bands following the speed, decision log and alerts.</sub></p>
+
+<p align="center"><img src="docs/figures/dashboard_bridge.jpg" alt="Dashboard: fan to fleet bridge"><br><sub><b>Dashboard, fan → fleet:</b> the fleet model on 30 days of a fan: 12 / 12 failures caught, a median of 41 h before.</sub></p>
+
+<p align="center"><img src="docs/figures/dashboard_fleet.jpg" alt="Dashboard: fleet of 100 machines"><br><sub><b>Dashboard, fleet:</b> 100 machines, riskiest first: health, speed command, prediction, expert check and what really failed.</sub></p>
 
 ---
 
