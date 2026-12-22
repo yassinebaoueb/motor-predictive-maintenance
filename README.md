@@ -13,11 +13,20 @@ slows the motor down by itself before it breaks, and warns the owner on Telegram
 ![n8n](https://img.shields.io/badge/alerts-n8n%20%2B%20Telegram-EA4B71?logo=n8n&logoColor=white)
 ![Tests](https://img.shields.io/badge/tests-109%20passing-2EA44F)
 
-[Results](#results) · [Architecture](#architecture) · [Quick start](#quick-start) · [Run the ESP32 without hardware](#run-the-esp32-without-hardware) · [Dashboard](#dashboard) · [Repository layout](#repository-layout)
+[Results](#results) · [Architecture](#architecture) · [Quick start](#quick-start) · [Run the ESP32 without hardware](#run-the-esp32-without-hardware) · [Dashboard](#dashboard) · [Hardware](#hardware) · [Repository layout](#repository-layout)
 
 </div>
 
 https://github.com/user-attachments/assets/ffe8c1bf-dbb8-4277-ab61-89806f1346b4
+
+## At a glance
+
+<table>
+  <tr>
+    <td width="38%" align="center"><a href="#hardware"><img src="docs/figures/rig.jpg" alt="The real ESP32 motor rig"></a><br><sub><b>The hardware:</b> ESP32, MPU6050 vibration sensor, ACS712 current sensor, L298N driver, DC motor, LEDs and buzzer.</sub></td>
+    <td width="62%" align="center"><a href="#dashboard"><img src="docs/figures/dashboard_overview.jpg" alt="The four main dashboard views"></a><br><sub><b>The dashboard:</b> live replay of a machine failing, the ESP32 motor rig, the fan-to-fleet bridge and the 100-machine fleet. Click for the full-size views.</sub></td>
+  </tr>
+</table>
 
 ---
 
